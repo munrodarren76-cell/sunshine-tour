@@ -24,7 +24,9 @@ create table if not exists events (
   title text,
   first_tee text not null default '09:30',
   interval_min int not null default 8,
-  groups int not null default 8,
+  groups int not null default 8,          -- tee times off the 1st
+  groups_10 int not null default 0,       -- tee times off the 10th
+  first_tee_10 text,
   status text not null default 'open' check (status in ('open','closed','final')),
   notes text,
   created_at timestamptz not null default now()
@@ -118,6 +120,9 @@ begin
 end $$;
 drop trigger if exists score_total on scores;
 create trigger score_total before insert or update on scores for each row execute function set_total();
+
+alter table events add column if not exists groups_10 int not null default 0;
+alter table events add column if not exists first_tee_10 text;
 
 -- Newer Supabase projects don't grant table access by default. Row level security
 -- below still decides what each person can actually do.

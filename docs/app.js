@@ -32,9 +32,15 @@ function fail(err) { console.error(err); toast(err?.message || String(err)); }
 async function q(promise) { const { data, error } = await promise; if (error) throw error; return data; }
 
 const LETTERS = 'ABCDEFGHIJKLMNOPQRSTUVWXYZ';
+// Slots 0..groups-1 go off the 1st tee, the rest off the 10th.
+const totalSlots = (ev) => ev.groups + (ev.groups_10 || 0);
+const isTenth = (ev, slot) => slot >= ev.groups;
+const teeName = (ev, slot) => (isTenth(ev, slot) ? '10th' : '1st');
+const teeLabel = (ev, slot) => `${teeTime(ev, slot)} (${teeName(ev, slot)} tee)`;
 function teeTime(ev, slot) {
-  const [hh, mm] = ev.first_tee.split(':').map(Number);
-  const m = hh * 60 + mm + slot * ev.interval_min;
+  const tenth = isTenth(ev, slot);
+  const [hh, mm] = (tenth ? ev.first_tee_10 || ev.first_tee : ev.first_tee).split(':').map(Number);
+  const m = hh * 60 + mm + (tenth ? slot - ev.groups : slot) * ev.interval_min;
   return String(Math.floor(m / 60)).padStart(2, '0') + ':' + String(m % 60).padStart(2, '0');
 }
 function fmtDate(d) {
@@ -140,7 +146,7 @@ async function signupView(ev, root) {
       if (existing) await q(db.from('bookings').update({ slot }).eq('id', existing.id));
       else await q(db.from('bookings').insert({ event_id: ev.id, player_id: player.id, slot }));
       me.id = player.id;
-      toast(slot == null ? `${player.name}: any time` : `${player.name}: ${teeTime(ev, slot)}`);
+      toast(slot == null ? `${player.name}: any time` : `${player.name}: ${teeLabel(ev, slot)}`);
       route();
     } catch (e) { fail(e.message?.includes('full') ? new Error('Sorry, that tee time has just filled up') : e); }
   }
@@ -160,7 +166,7 @@ async function signupView(ev, root) {
   if (me.id && P[me.id]) {
     status.append(h('div', { class: 'row spread' },
       h('div', {}, h('strong', {}, P[me.id].name), ' · ',
-        mine ? (mine.slot == null ? 'booked: any time' : `booked: ${teeTime(ev, mine.slot)}`) : 'not booked yet'),
+        mine ? (mine.slot == null ? 'booked: any time' : `booked: ${teeLabel(ev, mine.slot)}`) : 'not booked yet'),
       h('button', { class: 'ghost small', onclick: () => { me.id = null; route(); } }, 'Not you?')));
     if (open) status.append(h('div', { class: 'row', style: 'margin-top:8px' },
       mine?.slot !== null ? h('button', { class: 'ghost small', onclick: () => choose(null) }, 'I can play any time') : null,
@@ -172,7 +178,7 @@ async function signupView(ev, root) {
   if (open) status.append(h('p', { class: 'muted', style: 'margin:.5em 0 0' }, 'Green tags show players you haven\'t played with yet this season.'));
 
   const slots = [];
-  for (let s = 0; s < ev.groups; s++) {
+  for (let s = 0; s < totalSlots(ev); s++) {
     const inSlot = bks.filter((b) => b.slot === s);
     const seats = inSlot.map((b) => {
       const p = P[b.player_id];
@@ -184,7 +190,7 @@ async function signupView(ev, root) {
         ? h('div', { class: 'seat free', onclick: () => choose(s) }, 'Free – tap to book')
         : h('div', { class: 'seat muted' }, 'Free'));
     }
-    slots.push(h('div', { class: 'slot' }, h('h3', {}, h('span', {}, `${teeTime(ev, s)} off the 1st`), h('span', { class: 'muted' }, `Group ${LETTERS[s]}`)), seats));
+    slots.push(h('div', { class: 'slot' }, h('h3', {}, h('span', {}, `${teeTime(ev, s)} off the ${teeName(ev, s)}`), h('span', { class: 'muted' }, `Group ${LETTERS[s]}`)), seats));
   }
   const anyTime = bks.filter((b) => b.slot == null);
   fill(root, status, slots,
@@ -262,7 +268,7 @@ async function resultsView(ev, root) {
   const groups = {};
   for (const s of scores) { const g = slotOf[s.player_id]; if (g == null) continue; (groups[g] ||= []).push(s.total); }
   const groupRows = Object.entries(groups).sort((a, b) => b[1].reduce((x, y) => x + y, 0) - a[1].reduce((x, y) => x + y, 0))
-    .map(([g, t]) => h('tr', {}, h('td', {}, `Group ${LETTERS[g]} (${teeTime(ev, Number(g))})`), h('td', { class: 'num' }, t.length), h('td', { class: 'num' }, t.reduce((a, b) => a + b, 0))));
+    .map(([g, t]) => h('tr', {}, h('td', {}, `Group ${LETTERS[g]} (${teeLabel(ev, Number(g))})`), h('td', { class: 'num' }, t.length), h('td', { class: 'num' }, t.reduce((a, b) => a + b, 0))));
   const wrap = h('div', {},
     h('div', { class: 'row spread' }, h('p', { class: 'muted', style: 'margin:0' }, `${scores.length} of ${bks.length} scores in${final ? ' · final' : ''}`),
       h('button', { class: 'ghost small', onclick: () => wrap.classList.toggle('present') }, 'Big screen')),
@@ -319,12 +325,14 @@ async function adminPage(sub, id) {
   const f = {
     date: h('input', { type: 'date', value: today() }), course: h('input', { value: 'WWGC' }), title: h('input', { placeholder: 'e.g. Christmas Meet' }),
     tee: h('input', { type: 'time', value: '09:30' }), interval: h('input', { type: 'number', value: 8, min: 5, max: 15 }),
-    groups: h('input', { type: 'number', value: 10, min: 1, max: 26 }), notes: h('input', { placeholder: 'Optional message for players' }),
+    groups: h('input', { type: 'number', value: 6, min: 0, max: 26 }),
+    tee10: h('input', { type: 'time', value: '09:30' }), groups10: h('input', { type: 'number', value: 0, min: 0, max: 26 }), notes: h('input', { placeholder: 'Optional message for players' }),
   };
   async function create() {
     try {
       const [row] = await q(db.from('events').insert({ event_date: f.date.value, course: f.course.value.trim() || 'WWGC', title: f.title.value.trim() || null,
-        first_tee: f.tee.value, interval_min: Number(f.interval.value), groups: Number(f.groups.value), notes: f.notes.value.trim() || null }).select());
+        first_tee: f.tee.value, interval_min: Number(f.interval.value), groups: Number(f.groups.value),
+        first_tee_10: f.tee10.value || null, groups_10: Number(f.groups10.value || 0), notes: f.notes.value.trim() || null }).select());
       toast('Event created'); location.hash = `#/admin/e/${row.id}`;
     } catch (e) { fail(e); }
   }
@@ -334,7 +342,8 @@ async function adminPage(sub, id) {
       h('button', { class: 'ghost small', onclick: async () => { await db.auth.signOut(); route(); } }, 'Log out'))),
     h('div', { class: 'card' }, h('h2', { style: 'margin-top:0' }, 'New event'),
       h('div', { class: 'row' }, h('div', {}, h('label', {}, 'Date'), f.date), h('div', {}, h('label', {}, 'Course'), f.course), h('div', {}, h('label', {}, 'Title'), f.title)),
-      h('div', { class: 'row' }, h('div', {}, h('label', {}, 'First tee'), f.tee), h('div', {}, h('label', {}, 'Minutes apart'), f.interval), h('div', {}, h('label', {}, 'Tee times'), f.groups)),
+      h('div', { class: 'row' }, h('div', {}, h('label', {}, '1st tee: first time'), f.tee), h('div', {}, h('label', {}, '1st tee: tee times'), f.groups), h('div', {}, h('label', {}, 'Minutes apart'), f.interval)),
+      h('div', { class: 'row' }, h('div', {}, h('label', {}, '10th tee: first time'), f.tee10), h('div', {}, h('label', {}, '10th tee: tee times (0 = not used)'), f.groups10)),
       h('label', {}, 'Notes'), f.notes, h('div', { style: 'margin-top:10px' }, h('button', { onclick: create }, 'Create event'))),
     h('h2', {}, 'Events'),
     evs.map((e) => h('a', { href: `#/admin/e/${e.id}`, class: 'card row spread', style: 'text-decoration:none;color:inherit' },
@@ -374,9 +383,9 @@ async function adminEvent(id) {
   // --- start list
   function startList() {
     const lines = [`Sunshine 🌞 Tour – ${fmtDate(ev.event_date)} – ${ev.course}`];
-    for (let s = 0; s < ev.groups; s++) {
+    for (let s = 0; s < totalSlots(ev); s++) {
       const names = bks.filter((b) => b.slot === s).map((b) => P[b.player_id]?.name);
-      if (names.length) lines.push(`${teeTime(ev, s)} (${LETTERS[s]}): ${names.join(', ')}`);
+      if (names.length) lines.push(`${teeLabel(ev, s)} (${LETTERS[s]}): ${names.join(', ')}`);
     }
     const any = bks.filter((b) => b.slot == null).map((b) => P[b.player_id]?.name);
     if (any.length) lines.push(`Still to place: ${any.join(', ')}`);
@@ -391,7 +400,7 @@ async function adminEvent(id) {
 
   // --- bookings: move, add, remove
   const slotOptions = (cur) => [h('option', { value: '', selected: cur == null }, 'Any time'),
-    ...Array.from({ length: ev.groups }, (_, s) => h('option', { value: s, selected: cur === s }, `${teeTime(ev, s)} ${LETTERS[s]} (${bks.filter((b) => b.slot === s).length})`))];
+    ...Array.from({ length: totalSlots(ev) }, (_, s) => h('option', { value: s, selected: cur === s }, `${teeLabel(ev, s)} ${LETTERS[s]} (${bks.filter((b) => b.slot === s).length})`))];
   const bookingRows = [...bks].sort((a, b) => (a.slot ?? 99) - (b.slot ?? 99) || (P[a.player_id]?.name || '').localeCompare(P[b.player_id]?.name || '')).map((b) => {
     const sel = h('select', {}, slotOptions(b.slot));
     sel.addEventListener('change', async () => {
@@ -412,7 +421,7 @@ async function adminEvent(id) {
   const recentTotals = (pid) => allScores.filter((s) => s.player_id === pid && s.events)
     .sort((a, b) => b.events.event_date.localeCompare(a.events.event_date)).map((s) => s.total);
   const winSel = h('select', {}, h('option', { value: '' }, 'Winning group…'),
-    [...new Set(bks.filter((b) => b.slot != null).map((b) => b.slot))].sort((a, b) => a - b).map((s) => h('option', { value: s, selected: results.some((r) => r.team_win && slotOf[r.player_id] === s) }, `Group ${LETTERS[s]} (${teeTime(ev, s)})`)));
+    [...new Set(bks.filter((b) => b.slot != null).map((b) => b.slot))].sort((a, b) => a - b).map((s) => h('option', { value: s, selected: results.some((r) => r.team_win && slotOf[r.player_id] === s) }, `Group ${LETTERS[s]} (${teeLabel(ev, s)})`)));
   const lines = [...scores].sort((a, b) => b.total - a.total).map((s) => {
     const p = P[s.player_id]; const r = R[s.player_id];
     const prev = r?.prev_hcap != null ? Number(r.prev_hcap) : Number(p.handicap);
@@ -447,7 +456,7 @@ async function adminEvent(id) {
 
   show(
     h('a', { href: '#/admin' }, '← All events'),
-    h('h1', {}, ev.title || ev.course), h('div', { class: 'muted' }, `${fmtDate(ev.event_date)} · ${ev.course} · first tee ${ev.first_tee}, every ${ev.interval_min} min`),
+    h('h1', {}, ev.title || ev.course), h('div', { class: 'muted' }, `${fmtDate(ev.event_date)} · ${ev.course} · 1st tee from ${ev.first_tee}${ev.groups_10 ? `, 10th tee from ${ev.first_tee_10 || ev.first_tee}` : ''}, every ${ev.interval_min} min`),
     h('div', { class: 'row', style: 'margin:10px 0' }, statusSel, h('button', { class: 'ghost', onclick: share }, 'Copy start list for WhatsApp'),
       h('a', { class: 'btn ghost', href: `#/e/${id}` }, 'Players\' view')),
     h('h2', {}, `Bookings (${bks.length})`),
