@@ -345,9 +345,42 @@ async function adminPage(sub, id) {
       h('div', { class: 'row' }, h('div', {}, h('label', {}, '1st tee: first time'), f.tee), h('div', {}, h('label', {}, '1st tee: tee times'), f.groups), h('div', {}, h('label', {}, 'Minutes apart'), f.interval)),
       h('div', { class: 'row' }, h('div', {}, h('label', {}, '10th tee: first time'), f.tee10), h('div', {}, h('label', {}, '10th tee: tee times (0 = not used)'), f.groups10)),
       h('label', {}, 'Notes'), f.notes, h('div', { style: 'margin-top:10px' }, h('button', { onclick: create }, 'Create event'))),
+    h('div', { class: 'card' }, h('h2', { style: 'margin-top:0' }, 'Copy for Google Sheets'),
+      h('p', { class: 'muted', style: 'margin-top:0' }, 'Downloads a file of every score (same columns as the old results sheet) or every player\'s handicap. In Google Sheets use File, Import, Upload.'),
+      h('div', { class: 'row' }, h('button', { class: 'ghost', onclick: exportScores }, 'Download all scores'), h('button', { class: 'ghost', onclick: exportPlayers }, 'Download players and handicaps'))),
     h('h2', {}, 'Events'),
     evs.map((e) => h('a', { href: `#/admin/e/${e.id}`, class: 'card row spread', style: 'text-decoration:none;color:inherit' },
       h('span', {}, `${fmtDate(e.event_date)} · ${e.title || e.course}`), h('span', { class: 'pill' }, e.status))));
+}
+
+// ---------- export for Google Sheets ----------
+function downloadCsv(filename, rows) {
+  const cell = (v) => { const t = v == null ? '' : String(v); return /[",\n]/.test(t) ? '"' + t.replace(/"/g, '""') + '"' : t; };
+  const blob = new Blob(['\ufeff' + rows.map((r) => r.map(cell).join(',')).join('\r\n')], { type: 'text/csv;charset=utf-8' });
+  const a = h('a', { href: URL.createObjectURL(blob), download: filename });
+  document.body.append(a); a.click(); a.remove();
+}
+async function exportScores() {
+  try {
+    const [plist, evs, bks, scores, results] = await Promise.all([players(true), q(db.from('events').select('*')), q(db.from('bookings').select('*')),
+      q(db.from('scores').select('*')), q(db.from('results').select('*'))]);
+    const P = byId(plist); const E = byId(evs);
+    const B = Object.fromEntries(bks.map((b) => [b.event_id + ':' + b.player_id, b]));
+    const R = Object.fromEntries(results.map((r) => [r.event_id + ':' + r.player_id, r]));
+    const head = ['Date', 'Name', 'Team', 'Tee time', 'Course', ...Array.from({ length: 18 }, (_, i) => String(i + 1)), 'Total', 'Previous Hcap', 'New HCap', 'Earnings', 'Skins', 'Team Win', 'Event', 'Note'];
+    const rows = scores.map((s) => {
+      const ev = E[s.event_id]; const b = B[s.event_id + ':' + s.player_id]; const r = R[s.event_id + ':' + s.player_id];
+      return [ev?.event_date, P[s.player_id]?.name, b?.slot != null ? LETTERS[b.slot] : '', b?.slot != null ? teeLabel(ev, b.slot) : '', ev?.course, ...s.holes, s.total,
+        r?.prev_hcap ?? '', r?.new_hcap ?? '', r ? r.earnings : '', r ? r.skins : '', r ? (r.team_win ? 1 : 0) : '', ev?.title || '', r?.note || ''];
+    }).sort((a, b) => String(a[0]).localeCompare(String(b[0])) || String(a[1]).localeCompare(String(b[1])));
+    downloadCsv(`sunshine-tour-scores-${today()}.csv`, [head, ...rows]);
+  } catch (e) { fail(e); }
+}
+async function exportPlayers() {
+  try {
+    const plist = await players(true);
+    downloadCsv(`sunshine-tour-players-${today()}.csv`, [['Name', 'Handicap', 'Active'], ...plist.map((p) => [p.name, p.handicap, p.active ? 'Yes' : 'No'])]);
+  } catch (e) { fail(e); }
 }
 
 function loginView() {
