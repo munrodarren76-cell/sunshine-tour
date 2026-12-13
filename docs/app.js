@@ -118,7 +118,7 @@ async function homePage() {
   );
 }
 
-async function eventPage(id, tab = 'signup') {
+async function eventPage(id, tab = 'signup', playerId = null) {
   const ev = (await q(db.from('events').select('*').eq('id', id)))[0];
   if (!ev) return show(h('p', {}, 'Event not found.'));
   const tabs = h('div', { class: 'tabs' },
@@ -128,7 +128,7 @@ async function eventPage(id, tab = 'signup') {
   const body = h('div');
   show(head, body);
   if (tab === 'signup') return signupView(ev, body);
-  if (tab === 'score') return scoreView(ev, body);
+  if (tab === 'score') return scoreView(ev, body, playerId);
   return resultsView(ev, body);
 }
 
@@ -199,12 +199,12 @@ async function signupView(ev, root) {
     h('p', { class: 'muted' }, `${bks.length} booked`));
 }
 
-async function scoreView(ev, root) {
+async function scoreView(ev, root, playerId = null) {
   const [plist, bks, scores] = await Promise.all([
     players(), q(db.from('bookings').select('*').eq('event_id', ev.id)), q(db.from('scores').select('*').eq('event_id', ev.id)),
   ]);
   const P = byId(plist);
-  if (ev.status === 'final') return fill(root, h('p', {}, 'Scores for this event are finalised. See Results.'));
+  if (ev.status === 'final' && !playerId) return fill(root, h('p', {}, 'Scores for this event are finalised. See Results.'));
 
   function pick() {
     const booked = bks.map((b) => P[b.player_id]).filter(Boolean).sort((a, b) => a.name.localeCompare(b.name));
@@ -232,7 +232,7 @@ async function scoreView(ev, root) {
       try {
         await q(db.from('scores').upsert({ event_id: ev.id, player_id: player.id, holes, total: holes.reduce((a, b) => a + b, 0) }, { onConflict: 'event_id,player_id' }));
         toast(`Saved: ${player.name}, ${holes.reduce((a, b) => a + b, 0)} points`);
-        location.hash = `#/e/${ev.id}/results`;
+        location.hash = playerId ? `#/admin/e/${ev.id}` : `#/e/${ev.id}/results`;
       } catch (e) { fail(e); save.disabled = false; }
     });
     fill(root, 
@@ -242,7 +242,7 @@ async function scoreView(ev, root) {
       h('div', { class: 'total row spread' }, totalEl, save));
     update();
   }
-  const who = me.id && P[me.id];
+  const who = (playerId && P[playerId]) || (me.id && P[me.id]);
   who ? card(who) : pick();
 }
 
@@ -435,7 +435,14 @@ async function adminEvent(id) {
     const override = h('input', { type: 'number', step: '0.1', style: 'width:5.5em', placeholder: 'override' });
     const earnings = h('input', { type: 'number', step: '0.01', style: 'width:5.5em', value: r?.earnings || '' });
     const skins = h('input', { type: 'number', step: '1', min: 0, style: 'width:4em', value: r?.skins || '' });
-    const row = h('tr', {}, h('td', {}, p.name), h('td', { class: 'num' }, s.total), h('td', { class: 'num' }, `${formatHandicap(prev)} → ${formatHandicap(rule)}`),
+    const del = async () => {
+      if (!confirm(`Delete ${p.name}'s score of ${s.total} points?`)) return;
+      try {
+        if (r?.prev_hcap != null && Number(p.handicap) === Number(r.new_hcap)) await q(db.from('players').update({ handicap: r.prev_hcap }).eq('id', p.id));
+        await q(db.from('scores').delete().eq('id', s.id)); await q(db.from('results').delete().eq('event_id', id).eq('player_id', p.id)); toast('Score deleted'); route(); } catch (e) { fail(e); }
+    };
+    const row = h('tr', {}, h('td', {}, p.name, h('div', { class: 'row', style: 'margin-top:4px;flex-wrap:nowrap' },
+        h('a', { class: 'btn ghost small', href: `#/e/${id}/score/${p.id}` }, 'Edit'), h('button', { class: 'danger small', onclick: del }, 'Delete'))), h('td', { class: 'num' }, s.total), h('td', { class: 'num' }, `${formatHandicap(prev)} → ${formatHandicap(rule)}`),
       h('td', {}, extra ? h('label', { class: 'flag', style: 'margin:0' }, extraBox, ` ${extra.change > 0 ? '+' : ''}${extra.change.toFixed(1)} (${extra.reason})`) : '', override),
       h('td', {}, earnings), h('td', {}, skins));
     return { s, p, prev, rule, extra, extraBox, override, earnings, skins, row };
@@ -518,7 +525,7 @@ async function adminPlayers() {
 async function route() {
   const parts = location.hash.replace(/^#\/?/, '').split('/');
   try {
-    if (parts[0] === 'e' && parts[1]) await eventPage(Number(parts[1]), parts[2] || 'signup');
+    if (parts[0] === 'e' && parts[1]) await eventPage(Number(parts[1]), parts[2] || 'signup', parts[3] ? Number(parts[3]) : null);
     else if (parts[0] === 'partners') await partnersPage();
     else if (parts[0] === 'handicaps') await handicapsPage();
     else if (parts[0] === 'admin') await adminPage(parts[1], parts[2]);
