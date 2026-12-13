@@ -454,6 +454,23 @@ async function adminEvent(id) {
     } catch (e) { fail(e); }
   }
 
+  async function removeEvent() {
+    const final = ev.status === 'final';
+    const msg = `Delete "${ev.title || ev.course}" on ${fmtDate(ev.event_date)}? This removes its ${bks.length} bookings and ${scores.length} scores and can't be undone.`
+      + (final ? ' Handicaps changed by this event will be put back, unless a player has played since.' : '');
+    if (!confirm(msg)) return;
+    try {
+      if (final) {
+        for (const r of results) {
+          const p = P[r.player_id];
+          if (p && r.prev_hcap != null && Number(p.handicap) === Number(r.new_hcap)) await q(db.from('players').update({ handicap: r.prev_hcap }).eq('id', p.id));
+        }
+      }
+      await q(db.from('events').delete().eq('id', id));
+      toast('Event deleted'); location.hash = '#/admin';
+    } catch (e) { fail(e); }
+  }
+
   show(
     h('a', { href: '#/admin' }, '← All events'),
     h('h1', {}, ev.title || ev.course), h('div', { class: 'muted' }, `${fmtDate(ev.event_date)} · ${ev.course} · 1st tee from ${ev.first_tee}${ev.groups_10 ? `, 10th tee from ${ev.first_tee_10 || ev.first_tee}` : ''}, every ${ev.interval_min} min`),
@@ -470,7 +487,8 @@ async function adminEvent(id) {
         h('thead', {}, h('tr', {}, h('th', {}, 'Player'), h('th', { class: 'num' }, 'Pts'), h('th', { class: 'num' }, 'Handicap'), h('th', {}, 'Extra / override'), h('th', {}, 'Winnings'), h('th', {}, 'Skins'))),
         h('tbody', {}, lines.map((l) => l.row)))),
       h('div', { style: 'margin-top:12px' }, h('button', { onclick: finalise }, ev.status === 'final' ? 'Finalise again' : 'Finalise and update handicaps')),
-    ] : h('p', { class: 'muted' }, 'No scores yet.'));
+    ] : h('p', { class: 'muted' }, 'No scores yet.'),
+    h('div', { style: 'margin-top:28px;border-top:1px solid var(--line);padding-top:14px' }, h('button', { class: 'danger', onclick: removeEvent }, 'Delete this event')));
 }
 
 async function adminPlayers() {
