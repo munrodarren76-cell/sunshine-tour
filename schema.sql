@@ -1,0 +1,123 @@
+-- Sunshine Tour Golf Society: database setup
+-- Paste this whole file into Supabase > SQL Editor > New query, then press Run.
+-- Before running, change the email on the last line to the one you will log in with.
+
+create table if not exists admins (email text primary key);
+
+create or replace function is_admin() returns boolean
+language sql stable security definer set search_path = public as $$
+  select exists (select 1 from admins where lower(email) = lower(coalesce(auth.jwt() ->> 'email', '')));
+$$;
+
+create table if not exists players (
+  id bigint generated always as identity primary key,
+  name text not null unique,
+  handicap numeric(4,1) not null default 28.0,
+  active boolean not null default true,
+  created_at timestamptz not null default now()
+);
+
+create table if not exists events (
+  id bigint generated always as identity primary key,
+  event_date date not null,
+  course text not null default 'WWGC',
+  title text,
+  first_tee text not null default '09:30',
+  interval_min int not null default 8,
+  groups int not null default 8,
+  status text not null default 'open' check (status in ('open','closed','final')),
+  notes text,
+  created_at timestamptz not null default now()
+);
+
+create table if not exists bookings (
+  id bigint generated always as identity primary key,
+  event_id bigint not null references events(id) on delete cascade,
+  player_id bigint not null references players(id) on delete cascade,
+  slot int,               -- tee-time group number from 0; null means "any time"
+  created_at timestamptz not null default now(),
+  unique (event_id, player_id)
+);
+
+create table if not exists scores (
+  id bigint generated always as identity primary key,
+  event_id bigint not null references events(id) on delete cascade,
+  player_id bigint not null references players(id) on delete cascade,
+  holes int[] not null check (array_length(holes, 1) = 18),
+  total int not null,
+  submitted_at timestamptz not null default now(),
+  unique (event_id, player_id)
+);
+
+create table if not exists results (
+  event_id bigint not null references events(id) on delete cascade,
+  player_id bigint not null references players(id) on delete cascade,
+  earnings numeric(6,2) not null default 0,
+  skins int not null default 0,
+  team_win boolean not null default false,
+  prev_hcap numeric(4,1),
+  new_hcap numeric(4,1),
+  note text,
+  primary key (event_id, player_id)
+);
+
+alter table admins   enable row level security;
+alter table players  enable row level security;
+alter table events   enable row level security;
+alter table bookings enable row level security;
+alter table scores   enable row level security;
+alter table results  enable row level security;
+
+-- Everyone can read everything except the admin list.
+drop policy if exists read_all on players;  create policy read_all on players  for select using (true);
+drop policy if exists read_all on events;   create policy read_all on events   for select using (true);
+drop policy if exists read_all on bookings; create policy read_all on bookings for select using (true);
+drop policy if exists read_all on scores;   create policy read_all on scores   for select using (true);
+drop policy if exists read_all on results;  create policy read_all on results  for select using (true);
+drop policy if exists admin_read on admins; create policy admin_read on admins for select using (is_admin());
+
+-- The organiser can change anything.
+drop policy if exists admin_all on players;  create policy admin_all on players  for all using (is_admin()) with check (is_admin());
+drop policy if exists admin_all on events;   create policy admin_all on events   for all using (is_admin()) with check (is_admin());
+drop policy if exists admin_all on bookings; create policy admin_all on bookings for all using (is_admin()) with check (is_admin());
+drop policy if exists admin_all on scores;   create policy admin_all on scores   for all using (is_admin()) with check (is_admin());
+drop policy if exists admin_all on results;  create policy admin_all on results  for all using (is_admin()) with check (is_admin());
+
+-- Players can book, move or cancel while sign-up is open.
+drop policy if exists book_open on bookings;
+create policy book_open on bookings for insert with check (exists (select 1 from events e where e.id = event_id and e.status = 'open'));
+drop policy if exists move_open on bookings;
+create policy move_open on bookings for update using (exists (select 1 from events e where e.id = event_id and e.status = 'open'))
+  with check (exists (select 1 from events e where e.id = event_id and e.status = 'open'));
+drop policy if exists cancel_open on bookings;
+create policy cancel_open on bookings for delete using (exists (select 1 from events e where e.id = event_id and e.status = 'open'));
+
+-- Players can enter or correct scores until the organiser finalises the day.
+drop policy if exists score_open on scores;
+create policy score_open on scores for insert with check (exists (select 1 from events e where e.id = event_id and e.status <> 'final'));
+drop policy if exists score_fix on scores;
+create policy score_fix on scores for update using (exists (select 1 from events e where e.id = event_id and e.status <> 'final'))
+  with check (exists (select 1 from events e where e.id = event_id and e.status <> 'final'));
+
+-- At most four players in a tee time.
+create or replace function check_slot_size() returns trigger language plpgsql as $$
+begin
+  if new.slot is not null and (select count(*) from bookings b where b.event_id = new.event_id and b.slot = new.slot and b.id <> coalesce(new.id, -1)) >= 4 then
+    raise exception 'That tee time is full';
+  end if;
+  return new;
+end $$;
+drop trigger if exists slot_size on bookings;
+create trigger slot_size before insert or update on bookings for each row execute function check_slot_size();
+
+-- Make sure scores add up.
+create or replace function set_total() returns trigger language plpgsql as $$
+begin
+  new.total := (select coalesce(sum(x), 0) from unnest(new.holes) x);
+  return new;
+end $$;
+drop trigger if exists score_total on scores;
+create trigger score_total before insert or update on scores for each row execute function set_total();
+
+-- Organiser login. CHANGE THIS to your own email address:
+insert into admins (email) values ('your.email@example.com') on conflict do nothing;

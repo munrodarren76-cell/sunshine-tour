@@ -1,0 +1,501 @@
+import { createClient } from 'https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2/+esm';
+import { SUPABASE_URL, SUPABASE_ANON_KEY } from './config.js';
+import { newHandicap, extraRule, formatHandicap } from './handicap.js';
+
+const db = createClient(SUPABASE_URL, SUPABASE_ANON_KEY);
+const app = document.getElementById('app');
+
+// ---------- small helpers ----------
+function h(tag, attrs = {}, ...kids) {
+  const el = document.createElement(tag);
+  for (const [k, v] of Object.entries(attrs || {})) {
+    if (v == null || v === false) continue;
+    if (k.startsWith('on')) el.addEventListener(k.slice(2), v);
+    else if (k === 'class') el.className = v;
+    else el.setAttribute(k, v === true ? '' : v);
+  }
+  for (const kid of kids.flat()) {
+    if (kid == null || kid === false) continue;
+    el.append(kid instanceof Node ? kid : document.createTextNode(String(kid)));
+  }
+  return el;
+}
+function fill(el, ...nodes) { el.replaceChildren(...nodes.flat(Infinity).filter((n) => n != null && n !== false)); }
+function show(...nodes) { fill(app, ...nodes); }
+let toastTimer;
+function toast(msg) {
+  const t = document.getElementById('toast');
+  t.textContent = msg; t.classList.add('show');
+  clearTimeout(toastTimer); toastTimer = setTimeout(() => t.classList.remove('show'), 2800);
+}
+function fail(err) { console.error(err); toast(err?.message || String(err)); }
+async function q(promise) { const { data, error } = await promise; if (error) throw error; return data; }
+
+const LETTERS = 'ABCDEFGHIJKLMNOPQRSTUVWXYZ';
+function teeTime(ev, slot) {
+  const [hh, mm] = ev.first_tee.split(':').map(Number);
+  const m = hh * 60 + mm + slot * ev.interval_min;
+  return String(Math.floor(m / 60)).padStart(2, '0') + ':' + String(m % 60).padStart(2, '0');
+}
+function fmtDate(d) {
+  return new Date(d + 'T12:00:00').toLocaleDateString('en-GB', { weekday: 'short', day: 'numeric', month: 'short', year: 'numeric' });
+}
+function seasonOf(d) { const x = new Date(d + 'T12:00:00'); return x.getMonth() >= 10 ? x.getFullYear() + 1 : x.getFullYear(); }
+function seasonRange(season) { return [`${season - 1}-11-01`, `${season}-10-31`]; }
+const today = () => new Date().toISOString().slice(0, 10);
+
+// The player using this phone, remembered between visits.
+const me = {
+  get id() { return Number(localStorage.getItem('sst_me')) || null; },
+  set id(v) { v ? localStorage.setItem('sst_me', v) : localStorage.removeItem('sst_me'); },
+};
+
+let playersCache = null;
+async function players(force) {
+  if (!playersCache || force) playersCache = await q(db.from('players').select('*').order('name'));
+  return playersCache;
+}
+const byId = (list) => Object.fromEntries(list.map((p) => [p.id, p]));
+
+// Name picker: a search box and a grid of names.
+function namePicker(list, onPick, { prompt = 'Find your name' } = {}) {
+  const grid = h('div', { class: 'picker' });
+  const input = h('input', { type: 'search', placeholder: prompt, autocomplete: 'off', style: 'width:100%' });
+  function render() {
+    const s = input.value.trim().toLowerCase();
+    grid.replaceChildren(...list.filter((p) => p.active && p.name.toLowerCase().includes(s))
+      .map((p) => h('button', { type: 'button', onclick: () => onPick(p) }, p.name)));
+  }
+  input.addEventListener('input', render);
+  render();
+  setTimeout(() => input.focus(), 50);
+  return h('div', { class: 'card' }, input, grid);
+}
+
+// Who has played with whom this season, from tee-time groups of past events.
+async function partnerCounts(season, excludeEventId) {
+  const [from, to] = seasonRange(season);
+  const evs = (await q(db.from('events').select('id,event_date').gte('event_date', from).lte('event_date', to).lte('event_date', today())))
+    .filter((e) => e.id !== excludeEventId);
+  if (!evs.length) return { counts: new Map(), played: new Set() };
+  const bks = await q(db.from('bookings').select('event_id,player_id,slot').in('event_id', evs.map((e) => e.id)).not('slot', 'is', null));
+  const groups = new Map();
+  for (const b of bks) {
+    const k = b.event_id + ':' + b.slot;
+    if (!groups.has(k)) groups.set(k, []);
+    groups.get(k).push(b.player_id);
+  }
+  const counts = new Map(); const played = new Set();
+  for (const g of groups.values()) {
+    for (const a of g) {
+      played.add(a);
+      for (const b of g) if (a !== b) {
+        const k = a + ':' + b; counts.set(k, (counts.get(k) || 0) + 1);
+      }
+    }
+  }
+  return { counts, played };
+}
+
+// ---------- pages ----------
+async function homePage() {
+  const evs = await q(db.from('events').select('*').order('event_date', { ascending: false }).limit(30));
+  const upcoming = evs.filter((e) => e.event_date >= today()).reverse();
+  const past = evs.filter((e) => e.event_date < today());
+  const item = (e) => h('a', { href: `#/e/${e.id}`, class: 'card row spread', style: 'text-decoration:none;color:inherit' },
+    h('div', {}, h('strong', {}, e.title || fmtDate(e.event_date)), h('div', { class: 'muted' }, `${fmtDate(e.event_date)} · ${e.course}`)),
+    h('span', { class: 'pill ' + (e.status === 'open' ? 'open' : '') }, e.status === 'open' ? 'Sign-up open' : e.status === 'final' ? 'Results' : 'Sign-up closed'));
+  show(
+    h('h1', {}, 'Events'),
+    upcoming.length ? upcoming.map(item) : h('p', { class: 'muted' }, 'No events coming up yet.'),
+    past.length ? [h('h2', {}, 'Recent'), past.map(item)] : null,
+  );
+}
+
+async function eventPage(id, tab = 'signup') {
+  const ev = (await q(db.from('events').select('*').eq('id', id)))[0];
+  if (!ev) return show(h('p', {}, 'Event not found.'));
+  const tabs = h('div', { class: 'tabs' },
+    [['signup', 'Sign up'], ['score', 'Enter score'], ['results', 'Results']].map(([k, label]) =>
+      h('a', { href: `#/e/${id}/${k}`, class: k === tab ? 'on' : '' }, label)));
+  const head = [h('h1', {}, ev.title || 'Sunshine Tour'), h('div', { class: 'muted' }, `${fmtDate(ev.event_date)} · ${ev.course}`), ev.notes ? h('p', {}, ev.notes) : null, tabs];
+  const body = h('div');
+  show(head, body);
+  if (tab === 'signup') return signupView(ev, body);
+  if (tab === 'score') return scoreView(ev, body);
+  return resultsView(ev, body);
+}
+
+async function signupView(ev, root) {
+  const [plist, bks, partners] = await Promise.all([
+    players(), q(db.from('bookings').select('*').eq('event_id', ev.id)), partnerCounts(seasonOf(ev.event_date), ev.id),
+  ]);
+  const P = byId(plist);
+  const mine = bks.find((b) => b.player_id === me.id);
+  const open = ev.status === 'open';
+
+  async function book(slot, player) {
+    try {
+      const existing = bks.find((b) => b.player_id === player.id);
+      if (existing) await q(db.from('bookings').update({ slot }).eq('id', existing.id));
+      else await q(db.from('bookings').insert({ event_id: ev.id, player_id: player.id, slot }));
+      me.id = player.id;
+      toast(slot == null ? `${player.name}: any time` : `${player.name}: ${teeTime(ev, slot)}`);
+      route();
+    } catch (e) { fail(e.message?.includes('full') ? new Error('Sorry, that tee time has just filled up') : e); }
+  }
+  function choose(slot) {
+    if (!open) return;
+    const who = me.id && P[me.id];
+    if (who) return book(slot, who);
+    fill(root, h('p', {}, 'Who are you? We\'ll remember on this phone.'),
+      namePicker(plist, (p) => book(slot, p)), h('button', { class: 'ghost', onclick: route }, 'Back'));
+  }
+  async function cancel() {
+    if (!mine) return;
+    try { await q(db.from('bookings').delete().eq('id', mine.id)); toast('Booking cancelled'); route(); } catch (e) { fail(e); }
+  }
+
+  const status = h('div', { class: 'card' });
+  if (me.id && P[me.id]) {
+    status.append(h('div', { class: 'row spread' },
+      h('div', {}, h('strong', {}, P[me.id].name), ' · ',
+        mine ? (mine.slot == null ? 'booked: any time' : `booked: ${teeTime(ev, mine.slot)}`) : 'not booked yet'),
+      h('button', { class: 'ghost small', onclick: () => { me.id = null; route(); } }, 'Not you?')));
+    if (open) status.append(h('div', { class: 'row', style: 'margin-top:8px' },
+      mine?.slot !== null ? h('button', { class: 'ghost small', onclick: () => choose(null) }, 'I can play any time') : null,
+      mine ? h('button', { class: 'danger small', onclick: cancel }, 'Cancel my booking') : null));
+  } else {
+    status.append(h('div', {}, open ? 'Tap a free spot to book. You\'ll be asked for your name the first time.' : 'Sign-up is closed.'));
+    if (open) status.append(h('div', { style: 'margin-top:8px' }, h('button', { class: 'ghost small', onclick: () => choose(null) }, 'I can play any time')));
+  }
+  if (open) status.append(h('p', { class: 'muted', style: 'margin:.5em 0 0' }, 'Green tags show players you haven\'t played with yet this season.'));
+
+  const slots = [];
+  for (let s = 0; s < ev.groups; s++) {
+    const inSlot = bks.filter((b) => b.slot === s);
+    const seats = inSlot.map((b) => {
+      const p = P[b.player_id];
+      const fresh = me.id && b.player_id !== me.id && !partners.counts.get(me.id + ':' + b.player_id);
+      return h('div', { class: 'seat' + (b.player_id === me.id ? ' me' : '') }, h('span', {}, p?.name || '?', fresh ? h('span', { class: 'new' }, 'new partner') : null));
+    });
+    for (let i = inSlot.length; i < 4; i++) {
+      seats.push(open && mine?.slot !== s
+        ? h('div', { class: 'seat free', onclick: () => choose(s) }, 'Free – tap to book')
+        : h('div', { class: 'seat muted' }, 'Free'));
+    }
+    slots.push(h('div', { class: 'slot' }, h('h3', {}, h('span', {}, `${teeTime(ev, s)} off the 1st`), h('span', { class: 'muted' }, `Group ${LETTERS[s]}`)), seats));
+  }
+  const anyTime = bks.filter((b) => b.slot == null);
+  fill(root, status, slots,
+    h('div', { class: 'slot' }, h('h3', {}, 'Any time (organiser will place)'),
+      anyTime.length ? anyTime.map((b) => h('div', { class: 'seat' + (b.player_id === me.id ? ' me' : '') }, P[b.player_id]?.name)) : h('div', { class: 'muted' }, 'Nobody yet')),
+    h('p', { class: 'muted' }, `${bks.length} booked`));
+}
+
+async function scoreView(ev, root) {
+  const [plist, bks, scores] = await Promise.all([
+    players(), q(db.from('bookings').select('*').eq('event_id', ev.id)), q(db.from('scores').select('*').eq('event_id', ev.id)),
+  ]);
+  const P = byId(plist);
+  if (ev.status === 'final') return fill(root, h('p', {}, 'Scores for this event are finalised. See Results.'));
+
+  function pick() {
+    const booked = bks.map((b) => P[b.player_id]).filter(Boolean).sort((a, b) => a.name.localeCompare(b.name));
+    fill(root, h('p', {}, 'Whose score is this?'), namePicker(booked.length ? booked : plist, (p) => { me.id = me.id || p.id; card(p); }));
+  }
+  function card(player) {
+    const prev = scores.find((s) => s.player_id === player.id);
+    const holes = prev ? [...prev.holes] : Array(18).fill(null);
+    const totalEl = h('strong');
+    const save = h('button', {}, 'Submit score');
+    const update = () => {
+      const done = holes.filter((x) => x != null).length;
+      totalEl.textContent = `${holes.reduce((a, b) => a + (b || 0), 0)} points`;
+      save.disabled = done < 18;
+      save.textContent = done < 18 ? `${18 - done} holes to go` : prev ? 'Update score' : 'Submit score';
+    };
+    const rows = holes.map((_, i) => {
+      const btns = [0, 1, 2, 3, 4, 5].map((n) => h('button', { type: 'button', class: holes[i] === n ? 'on' : '', onclick: (e) => {
+        holes[i] = n; [...e.target.parentNode.children].forEach((b) => b.classList.remove('on')); e.target.classList.add('on'); update();
+      } }, n));
+      return h('div', { class: 'hole' }, h('strong', {}, `Hole ${i + 1}`), h('div', { class: 'pts' }, btns));
+    });
+    save.addEventListener('click', async () => {
+      save.disabled = true;
+      try {
+        await q(db.from('scores').upsert({ event_id: ev.id, player_id: player.id, holes, total: holes.reduce((a, b) => a + b, 0) }, { onConflict: 'event_id,player_id' }));
+        toast(`Saved: ${player.name}, ${holes.reduce((a, b) => a + b, 0)} points`);
+        location.hash = `#/e/${ev.id}/results`;
+      } catch (e) { fail(e); save.disabled = false; }
+    });
+    fill(root, 
+      h('div', { class: 'row spread' }, h('h2', { style: 'margin:0' }, player.name), h('button', { class: 'ghost small', onclick: pick }, 'Someone else')),
+      prev ? h('p', { class: 'muted' }, 'You\'ve already sent a score. Change it below if needed.') : h('p', { class: 'muted' }, 'Tap the Stableford points for each hole.'),
+      h('div', { class: 'holes' }, rows),
+      h('div', { class: 'total row spread' }, totalEl, save));
+    update();
+  }
+  const who = me.id && P[me.id];
+  who ? card(who) : pick();
+}
+
+async function resultsView(ev, root) {
+  const [plist, bks, scores, results] = await Promise.all([
+    players(), q(db.from('bookings').select('*').eq('event_id', ev.id)), q(db.from('scores').select('*').eq('event_id', ev.id)),
+    q(db.from('results').select('*').eq('event_id', ev.id)),
+  ]);
+  const P = byId(plist); const R = Object.fromEntries(results.map((r) => [r.player_id, r]));
+  const slotOf = Object.fromEntries(bks.map((b) => [b.player_id, b.slot]));
+  const final = ev.status === 'final';
+  const sorted = [...scores].sort((a, b) => b.total - a.total || (P[a.player_id]?.name || '').localeCompare(P[b.player_id]?.name || ''));
+  let pos = 0, last = null;
+  const rows = sorted.map((s, i) => {
+    if (s.total !== last) { pos = i + 1; last = s.total; }
+    const r = R[s.player_id];
+    return h('tr', {}, h('td', { class: 'num' }, pos), h('td', {}, P[s.player_id]?.name, r?.team_win ? ' 🏆' : ''),
+      h('td', {}, slotOf[s.player_id] != null ? LETTERS[slotOf[s.player_id]] : ''), h('td', { class: 'num' }, s.total),
+      final ? h('td', { class: 'num' }, r ? `${formatHandicap(r.prev_hcap)} → ${formatHandicap(r.new_hcap)}` : '') : null,
+      final ? h('td', { class: 'num' }, r && (r.earnings || r.skins) ? [r.earnings ? r.earnings : '', r.skins ? ` (${r.skins} skin${r.skins > 1 ? 's' : ''})` : ''] : '') : null);
+  });
+  // Group totals
+  const groups = {};
+  for (const s of scores) { const g = slotOf[s.player_id]; if (g == null) continue; (groups[g] ||= []).push(s.total); }
+  const groupRows = Object.entries(groups).sort((a, b) => b[1].reduce((x, y) => x + y, 0) - a[1].reduce((x, y) => x + y, 0))
+    .map(([g, t]) => h('tr', {}, h('td', {}, `Group ${LETTERS[g]} (${teeTime(ev, Number(g))})`), h('td', { class: 'num' }, t.length), h('td', { class: 'num' }, t.reduce((a, b) => a + b, 0))));
+  const wrap = h('div', {},
+    h('div', { class: 'row spread' }, h('p', { class: 'muted', style: 'margin:0' }, `${scores.length} of ${bks.length} scores in${final ? ' · final' : ''}`),
+      h('button', { class: 'ghost small', onclick: () => wrap.classList.toggle('present') }, 'Big screen')),
+    h('table', {}, h('thead', {}, h('tr', {}, h('th', { class: 'num' }, '#'), h('th', {}, 'Player'), h('th', {}, 'Grp'), h('th', { class: 'num' }, 'Pts'),
+      final ? h('th', { class: 'num' }, 'Handicap') : null, final ? h('th', { class: 'num' }, 'Winnings') : null)), h('tbody', {}, rows)),
+    groupRows.length ? [h('h2', {}, 'Groups'), h('table', {}, h('thead', {}, h('tr', {}, h('th', {}, 'Group'), h('th', { class: 'num' }, 'Players'), h('th', { class: 'num' }, 'Total pts'))), h('tbody', {}, groupRows))] : null);
+  fill(root, wrap);
+}
+
+async function partnersPage() {
+  const plist = await players();
+  const season = seasonOf(today());
+  const { counts, played } = await partnerCounts(season);
+  const root = h('div');
+  function view(p) {
+    me.id = me.id || p.id;
+    const others = plist.filter((o) => o.id !== p.id && played.has(o.id));
+    const withN = others.map((o) => [o, counts.get(p.id + ':' + o.id) || 0]);
+    const yet = withN.filter(([, n]) => !n).map(([o]) => o.name);
+    const done = withN.filter(([, n]) => n).sort((a, b) => b[1] - a[1]);
+    fill(root, 
+      h('div', { class: 'row spread' }, h('h2', { style: 'margin:0' }, p.name), h('button', { class: 'ghost small', onclick: () => pick() }, 'Someone else')),
+      h('p', {}, `Still to play with this season: ${yet.length} of ${others.length}`),
+      h('div', { class: 'card' }, yet.length ? yet.join(', ') : 'Everyone! 🎉'),
+      h('h2', {}, 'Played with'),
+      done.length ? h('table', {}, h('tbody', {}, done.map(([o, n]) => h('tr', {}, h('td', {}, o.name), h('td', { class: 'num' }, `${n}×`))))) : h('p', { class: 'muted' }, 'No rounds yet this season.'));
+  }
+  function pick() { fill(root, namePicker(plist, view)); }
+  show(h('h1', {}, `Playing partners ${season - 1}/${String(season).slice(2)}`), h('p', { class: 'muted' }, 'Worked out from the tee-time groups of each event this season.'), root);
+  const who = me.id && plist.find((p) => p.id === me.id);
+  who ? view(who) : pick();
+}
+
+async function handicapsPage() {
+  const plist = (await players(true)).filter((p) => p.active);
+  show(h('h1', {}, 'Handicaps'),
+    h('table', {}, h('thead', {}, h('tr', {}, h('th', {}, 'Player'), h('th', { class: 'num' }, 'Handicap'))),
+      h('tbody', {}, plist.map((p) => h('tr', { class: p.id === me.id ? 'me' : '' }, h('td', {}, p.name), h('td', { class: 'num' }, formatHandicap(p.handicap)))))));
+}
+
+// ---------- organiser ----------
+async function isAdmin() {
+  const { data: { session } } = await db.auth.getSession();
+  if (!session) return false;
+  const rows = await q(db.from('admins').select('email'));
+  return rows.length > 0;
+}
+
+async function adminPage(sub, id) {
+  if (!(await isAdmin())) return loginView();
+  if (sub === 'e' && id) return adminEvent(Number(id));
+  if (sub === 'players') return adminPlayers();
+  const evs = await q(db.from('events').select('*').order('event_date', { ascending: false }).limit(40));
+  const f = {
+    date: h('input', { type: 'date', value: today() }), course: h('input', { value: 'WWGC' }), title: h('input', { placeholder: 'e.g. Christmas Meet' }),
+    tee: h('input', { type: 'time', value: '09:30' }), interval: h('input', { type: 'number', value: 8, min: 5, max: 15 }),
+    groups: h('input', { type: 'number', value: 10, min: 1, max: 26 }), notes: h('input', { placeholder: 'Optional message for players' }),
+  };
+  async function create() {
+    try {
+      const [row] = await q(db.from('events').insert({ event_date: f.date.value, course: f.course.value.trim() || 'WWGC', title: f.title.value.trim() || null,
+        first_tee: f.tee.value, interval_min: Number(f.interval.value), groups: Number(f.groups.value), notes: f.notes.value.trim() || null }).select());
+      toast('Event created'); location.hash = `#/admin/e/${row.id}`;
+    } catch (e) { fail(e); }
+  }
+  show(
+    h('div', { class: 'row spread' }, h('h1', {}, 'Organiser'), h('div', { class: 'row' },
+      h('a', { class: 'btn ghost small', href: '#/admin/players' }, 'Players'),
+      h('button', { class: 'ghost small', onclick: async () => { await db.auth.signOut(); route(); } }, 'Log out'))),
+    h('div', { class: 'card' }, h('h2', { style: 'margin-top:0' }, 'New event'),
+      h('div', { class: 'row' }, h('div', {}, h('label', {}, 'Date'), f.date), h('div', {}, h('label', {}, 'Course'), f.course), h('div', {}, h('label', {}, 'Title'), f.title)),
+      h('div', { class: 'row' }, h('div', {}, h('label', {}, 'First tee'), f.tee), h('div', {}, h('label', {}, 'Minutes apart'), f.interval), h('div', {}, h('label', {}, 'Tee times'), f.groups)),
+      h('label', {}, 'Notes'), f.notes, h('div', { style: 'margin-top:10px' }, h('button', { onclick: create }, 'Create event'))),
+    h('h2', {}, 'Events'),
+    evs.map((e) => h('a', { href: `#/admin/e/${e.id}`, class: 'card row spread', style: 'text-decoration:none;color:inherit' },
+      h('span', {}, `${fmtDate(e.event_date)} · ${e.title || e.course}`), h('span', { class: 'pill' }, e.status))));
+}
+
+function loginView() {
+  const email = h('input', { type: 'email', placeholder: 'Email', autocomplete: 'username' });
+  const pw = h('input', { type: 'password', placeholder: 'Password', autocomplete: 'current-password' });
+  async function go() {
+    const { error } = await db.auth.signInWithPassword({ email: email.value.trim(), password: pw.value });
+    if (error) return fail(error);
+    if (!(await isAdmin())) { await db.auth.signOut(); return toast('That account isn\'t set up as an organiser'); }
+    route();
+  }
+  show(h('h1', {}, 'Organiser login'), h('div', { class: 'card' }, h('label', {}, 'Email'), email, h('label', {}, 'Password'), pw,
+    h('div', { style: 'margin-top:10px' }, h('button', { onclick: go }, 'Log in'))));
+}
+
+async function adminEvent(id) {
+  const [ev] = await q(db.from('events').select('*').eq('id', id));
+  if (!ev) return show(h('p', {}, 'Event not found.'));
+  const [plist, bks, scores, results, allScores] = await Promise.all([
+    players(true), q(db.from('bookings').select('*').eq('event_id', id)), q(db.from('scores').select('*').eq('event_id', id)),
+    q(db.from('results').select('*').eq('event_id', id)), q(db.from('scores').select('player_id,total,events(event_date)').lte('events.event_date', ev.event_date)),
+  ]);
+  const P = byId(plist); const R = Object.fromEntries(results.map((r) => [r.player_id, r]));
+  const slotOf = Object.fromEntries(bks.map((b) => [b.player_id, b.slot]));
+
+  // --- status
+  const statusSel = h('select', {}, ['open', 'closed', 'final'].map((s) => h('option', { value: s, selected: ev.status === s }, { open: 'Sign-up open', closed: 'Sign-up closed', final: 'Final' }[s])));
+  statusSel.addEventListener('change', async () => {
+    if (statusSel.value === 'final') { statusSel.value = ev.status; return toast('Use "Finalise" at the bottom to make results final'); }
+    try { await q(db.from('events').update({ status: statusSel.value }).eq('id', id)); toast('Status updated'); route(); } catch (e) { fail(e); }
+  });
+
+  // --- start list
+  function startList() {
+    const lines = [`Sunshine 🌞 Tour – ${fmtDate(ev.event_date)} – ${ev.course}`];
+    for (let s = 0; s < ev.groups; s++) {
+      const names = bks.filter((b) => b.slot === s).map((b) => P[b.player_id]?.name);
+      if (names.length) lines.push(`${teeTime(ev, s)} (${LETTERS[s]}): ${names.join(', ')}`);
+    }
+    const any = bks.filter((b) => b.slot == null).map((b) => P[b.player_id]?.name);
+    if (any.length) lines.push(`Still to place: ${any.join(', ')}`);
+    lines.push('', `Scores: ${location.origin}${location.pathname}#/e/${id}/score`);
+    return lines.join('\n');
+  }
+  async function share() {
+    const text = startList();
+    try { await navigator.clipboard.writeText(text); toast('Start list copied – paste it into WhatsApp'); }
+    catch { window.open('https://wa.me/?text=' + encodeURIComponent(text), '_blank'); }
+  }
+
+  // --- bookings: move, add, remove
+  const slotOptions = (cur) => [h('option', { value: '', selected: cur == null }, 'Any time'),
+    ...Array.from({ length: ev.groups }, (_, s) => h('option', { value: s, selected: cur === s }, `${teeTime(ev, s)} ${LETTERS[s]} (${bks.filter((b) => b.slot === s).length})`))];
+  const bookingRows = [...bks].sort((a, b) => (a.slot ?? 99) - (b.slot ?? 99) || (P[a.player_id]?.name || '').localeCompare(P[b.player_id]?.name || '')).map((b) => {
+    const sel = h('select', {}, slotOptions(b.slot));
+    sel.addEventListener('change', async () => {
+      try { await q(db.from('bookings').update({ slot: sel.value === '' ? null : Number(sel.value) }).eq('id', b.id)); route(); } catch (e) { fail(e); route(); }
+    });
+    return h('tr', {}, h('td', {}, P[b.player_id]?.name), h('td', {}, sel),
+      h('td', {}, h('button', { class: 'danger small', onclick: async () => { try { await q(db.from('bookings').delete().eq('id', b.id)); route(); } catch (e) { fail(e); } } }, 'Remove')));
+  });
+  const addSel = h('select', {}, h('option', { value: '' }, 'Add a player…'),
+    plist.filter((p) => p.active && !bks.some((b) => b.player_id === p.id)).map((p) => h('option', { value: p.id }, p.name)));
+  const addSlot = h('select', {}, slotOptions(null));
+  async function addBooking() {
+    if (!addSel.value) return;
+    try { await q(db.from('bookings').insert({ event_id: id, player_id: Number(addSel.value), slot: addSlot.value === '' ? null : Number(addSlot.value) })); route(); } catch (e) { fail(e); }
+  }
+
+  // --- results and handicaps
+  const recentTotals = (pid) => allScores.filter((s) => s.player_id === pid && s.events)
+    .sort((a, b) => b.events.event_date.localeCompare(a.events.event_date)).map((s) => s.total);
+  const winSel = h('select', {}, h('option', { value: '' }, 'Winning group…'),
+    [...new Set(bks.filter((b) => b.slot != null).map((b) => b.slot))].sort((a, b) => a - b).map((s) => h('option', { value: s, selected: results.some((r) => r.team_win && slotOf[r.player_id] === s) }, `Group ${LETTERS[s]} (${teeTime(ev, s)})`)));
+  const lines = [...scores].sort((a, b) => b.total - a.total).map((s) => {
+    const p = P[s.player_id]; const r = R[s.player_id];
+    const prev = r?.prev_hcap != null ? Number(r.prev_hcap) : Number(p.handicap);
+    const rule = newHandicap(s.total, prev);
+    const extra = extraRule(recentTotals(s.player_id));
+    const extraBox = extra ? h('input', { type: 'checkbox', checked: true }) : null;
+    const override = h('input', { type: 'number', step: '0.1', style: 'width:5.5em', placeholder: 'override' });
+    const earnings = h('input', { type: 'number', step: '0.01', style: 'width:5.5em', value: r?.earnings || '' });
+    const skins = h('input', { type: 'number', step: '1', min: 0, style: 'width:4em', value: r?.skins || '' });
+    const row = h('tr', {}, h('td', {}, p.name), h('td', { class: 'num' }, s.total), h('td', { class: 'num' }, `${formatHandicap(prev)} → ${formatHandicap(rule)}`),
+      h('td', {}, extra ? h('label', { class: 'flag', style: 'margin:0' }, extraBox, ` ${extra.change > 0 ? '+' : ''}${extra.change.toFixed(1)} (${extra.reason})`) : '', override),
+      h('td', {}, earnings), h('td', {}, skins));
+    return { s, p, prev, rule, extra, extraBox, override, earnings, skins, row };
+  });
+  async function finalise() {
+    if (!confirm(`Finalise ${scores.length} scores and update handicaps?`)) return;
+    try {
+      const win = winSel.value === '' ? null : Number(winSel.value);
+      const rows = lines.map((l) => {
+        let nh = l.rule + (l.extra && l.extraBox.checked ? l.extra.change : 0);
+        let note = l.extra && l.extraBox.checked ? l.extra.reason : null;
+        if (l.override.value !== '') { nh = Number(l.override.value); note = 'Manual change'; }
+        return { event_id: id, player_id: l.p.id, prev_hcap: l.prev, new_hcap: Math.round(nh * 10) / 10, note,
+          earnings: Number(l.earnings.value || 0), skins: Number(l.skins.value || 0), team_win: win != null && slotOf[l.p.id] === win };
+      });
+      await q(db.from('results').upsert(rows, { onConflict: 'event_id,player_id' }));
+      for (const r of rows) await q(db.from('players').update({ handicap: r.new_hcap }).eq('id', r.player_id));
+      await q(db.from('events').update({ status: 'final' }).eq('id', id));
+      toast('Results final and handicaps updated'); location.hash = `#/e/${id}/results`;
+    } catch (e) { fail(e); }
+  }
+
+  show(
+    h('a', { href: '#/admin' }, '← All events'),
+    h('h1', {}, ev.title || ev.course), h('div', { class: 'muted' }, `${fmtDate(ev.event_date)} · ${ev.course} · first tee ${ev.first_tee}, every ${ev.interval_min} min`),
+    h('div', { class: 'row', style: 'margin:10px 0' }, statusSel, h('button', { class: 'ghost', onclick: share }, 'Copy start list for WhatsApp'),
+      h('a', { class: 'btn ghost', href: `#/e/${id}` }, 'Players\' view')),
+    h('h2', {}, `Bookings (${bks.length})`),
+    h('div', { class: 'row' }, addSel, addSlot, h('button', { class: 'small', onclick: addBooking }, 'Add')),
+    h('table', { style: 'margin-top:8px' }, h('tbody', {}, bookingRows)),
+    h('h2', {}, `Scores and results (${scores.length})`),
+    ev.status === 'final' ? h('p', { class: 'flag' }, 'This event is final. Finalising again recalculates from the handicaps before this event.') : null,
+    scores.length ? [
+      h('div', { class: 'row' }, h('span', {}, 'Team win:'), winSel),
+      h('div', { class: 'scroll', style: 'overflow-x:auto' }, h('table', { style: 'margin-top:8px' },
+        h('thead', {}, h('tr', {}, h('th', {}, 'Player'), h('th', { class: 'num' }, 'Pts'), h('th', { class: 'num' }, 'Handicap'), h('th', {}, 'Extra / override'), h('th', {}, 'Winnings'), h('th', {}, 'Skins'))),
+        h('tbody', {}, lines.map((l) => l.row)))),
+      h('div', { style: 'margin-top:12px' }, h('button', { onclick: finalise }, ev.status === 'final' ? 'Finalise again' : 'Finalise and update handicaps')),
+    ] : h('p', { class: 'muted' }, 'No scores yet.'));
+}
+
+async function adminPlayers() {
+  const plist = await players(true);
+  const name = h('input', { placeholder: 'Name as used on scores, e.g. Smith,J' });
+  const hc = h('input', { type: 'number', step: '0.1', value: '28.0', style: 'width:6em' });
+  async function add() {
+    if (!name.value.trim()) return;
+    try { await q(db.from('players').insert({ name: name.value.trim(), handicap: Number(hc.value) })); toast('Player added'); route(); } catch (e) { fail(e); }
+  }
+  show(h('a', { href: '#/admin' }, '← Organiser'), h('h1', {}, 'Players'),
+    h('div', { class: 'card row' }, name, hc, h('button', { onclick: add }, 'Add player')),
+    h('table', {}, h('tbody', {}, plist.map((p) => {
+      const inp = h('input', { type: 'number', step: '0.1', value: p.handicap, style: 'width:6em' });
+      const act = h('input', { type: 'checkbox', checked: p.active });
+      const save = async () => { try { await q(db.from('players').update({ handicap: Number(inp.value), active: act.checked }).eq('id', p.id)); toast(`${p.name} saved`); } catch (e) { fail(e); } };
+      inp.addEventListener('change', save); act.addEventListener('change', save);
+      return h('tr', {}, h('td', {}, p.name), h('td', {}, inp), h('td', {}, h('label', { style: 'margin:0' }, act, ' active')));
+    }))));
+}
+
+// ---------- router ----------
+async function route() {
+  const parts = location.hash.replace(/^#\/?/, '').split('/');
+  try {
+    if (parts[0] === 'e' && parts[1]) await eventPage(Number(parts[1]), parts[2] || 'signup');
+    else if (parts[0] === 'partners') await partnersPage();
+    else if (parts[0] === 'handicaps') await handicapsPage();
+    else if (parts[0] === 'admin') await adminPage(parts[1], parts[2]);
+    else await homePage();
+  } catch (e) {
+    fail(e);
+    show(h('p', {}, 'Something went wrong loading this page. Check your connection and try again.'));
+  }
+}
+window.addEventListener('hashchange', route);
+route();
