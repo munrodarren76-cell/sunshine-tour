@@ -392,11 +392,15 @@ async function adminEvent(id) {
     lines.push('', `Scores: ${location.origin}${location.pathname}#/e/${id}/score`);
     return lines.join('\n');
   }
-  async function share() {
-    const text = startList();
-    try { await navigator.clipboard.writeText(text); toast('Start list copied – paste it into WhatsApp'); }
+  async function sendText(text, what) {
+    // On a phone this opens the share menu (pick WhatsApp); on a computer it copies the text.
+    if (navigator.share) { try { await navigator.share({ text }); return; } catch (e) { if (e.name === 'AbortError') return; } }
+    try { await navigator.clipboard.writeText(text); toast(`${what} copied – paste it into WhatsApp`); }
     catch { window.open('https://wa.me/?text=' + encodeURIComponent(text), '_blank'); }
   }
+  const signupLink = `${location.origin}${location.pathname}#/e/${id}`;
+  const share = () => sendText(startList(), 'Start list');
+  const shareSignup = () => sendText(`Sunshine 🌞 Tour sign-up for ${ev.title ? ev.title + ', ' : ''}${fmtDate(ev.event_date)} at ${ev.course}. Pick your tee time here:\n${signupLink}`, 'Sign-up link');
 
   // --- bookings: move, add, remove
   const slotOptions = (cur) => [h('option', { value: '', selected: cur == null }, 'Any time'),
@@ -474,7 +478,7 @@ async function adminEvent(id) {
   show(
     h('a', { href: '#/admin' }, '← All events'),
     h('h1', {}, ev.title || ev.course), h('div', { class: 'muted' }, `${fmtDate(ev.event_date)} · ${ev.course} · 1st tee from ${ev.first_tee}${ev.groups_10 ? `, 10th tee from ${ev.first_tee_10 || ev.first_tee}` : ''}, every ${ev.interval_min} min`),
-    h('div', { class: 'row', style: 'margin:10px 0' }, statusSel, h('button', { class: 'ghost', onclick: share }, 'Copy start list for WhatsApp'),
+    h('div', { class: 'row', style: 'margin:10px 0' }, statusSel, h('button', { onclick: shareSignup }, 'Share sign-up link'), h('button', { class: 'ghost', onclick: share }, 'Share start list'),
       h('a', { class: 'btn ghost', href: `#/e/${id}` }, 'Players\' view')),
     h('h2', {}, `Bookings (${bks.length})`),
     h('div', { class: 'row' }, addSel, addSlot, h('button', { class: 'small', onclick: addBooking }, 'Add')),
