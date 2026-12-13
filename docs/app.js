@@ -494,7 +494,12 @@ async function route() {
     else await homePage();
   } catch (e) {
     fail(e);
-    show(h('p', {}, 'Something went wrong loading this page. Check your connection and try again.'));
+    const msg = e?.message || String(e);
+    const hint = /does not exist|schema cache|Could not find the table/i.test(msg)
+      ? 'The database tables are not set up yet. Run schema.sql in the Supabase SQL Editor.'
+      : /Invalid API key|JWT|apikey/i.test(msg) ? 'The Supabase key in config.js looks wrong.'
+      : 'Check your connection and try again.';
+    show(h('p', {}, 'Something went wrong loading this page. ' + hint), h('p', { class: 'muted' }, 'Details: ' + msg));
   }
 }
 window.addEventListener('hashchange', route);
