@@ -119,5 +119,12 @@ end $$;
 drop trigger if exists score_total on scores;
 create trigger score_total before insert or update on scores for each row execute function set_total();
 
+-- Newer Supabase projects don't grant table access by default. Row level security
+-- below still decides what each person can actually do.
+grant usage on schema public to anon, authenticated;
+grant select, insert, update, delete on all tables in schema public to anon, authenticated;
+grant usage, select on all sequences in schema public to anon, authenticated;
+grant execute on all functions in schema public to anon, authenticated;
+
 -- Organiser login. CHANGE THIS to your own email address:
 insert into admins (email) values ('your.email@example.com') on conflict do nothing;
