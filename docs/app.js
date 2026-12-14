@@ -302,6 +302,55 @@ async function partnersPage() {
   who ? view(who) : pick();
 }
 
+async function statsPage() {
+  const [plist, evs, scores, results] = await Promise.all([players(), q(db.from('events').select('*')), q(db.from('scores').select('*')), q(db.from('results').select('*'))]);
+  const E = byId(evs); const R = Object.fromEntries(results.map((r) => [r.event_id + ':' + r.player_id, r]));
+  const seasons = [...new Set(evs.map((e) => seasonOf(e.event_date)))].sort((a, b) => b - a);
+  const courses = [...new Set(evs.map((e) => e.course))].sort();
+  const seasonSel = h('select', {}, h('option', { value: '' }, 'All time'), seasons.map((y) => h('option', { value: y }, `${y - 1}/${String(y).slice(2)} season`)));
+  const courseSel = h('select', {}, h('option', { value: '' }, 'All courses'), courses.map((c) => h('option', { value: c, selected: c === 'WWGC' }, c)));
+  const root = h('div'); let current = null;
+  const avg = (xs) => xs.length ? xs.reduce((a, b) => a + b, 0) / xs.length : null;
+  function view(p) {
+    current = p; me.id = me.id || p.id;
+    const rounds = scores.filter((s) => s.player_id === p.id && E[s.event_id]
+      && (!seasonSel.value || seasonOf(E[s.event_id].event_date) === Number(seasonSel.value))
+      && (!courseSel.value || E[s.event_id].course === courseSel.value))
+      .map((s) => ({ s, ev: E[s.event_id], r: R[s.event_id + ':' + p.id] }))
+      .sort((a, b) => b.ev.event_date.localeCompare(a.ev.event_date));
+    const totals = rounds.map((x) => x.s.total);
+    const earnings = rounds.reduce((n, x) => n + Number(x.r?.earnings || 0), 0);
+    const best = rounds.reduce((b, x) => (!b || x.s.total > b.s.total ? x : b), null);
+    const last = rounds[0];
+    const holes = Array.from({ length: 18 }, (_, i) => ({ hole: i + 1, avg: avg(rounds.map((x) => x.s.holes[i])), last: last?.s.holes[i] }))
+      .sort((a, b) => b.avg - a.avg);
+    const tile = (label, value) => h('div', { class: 'card', style: 'flex:1;min-width:120px;margin:0' }, h('div', { class: 'muted', style: 'font-size:.85rem' }, label), h('div', { style: 'font-size:1.4rem;font-weight:700' }, value));
+    fill(root,
+      h('div', { class: 'row spread' }, h('h2', { style: 'margin:0' }, p.name), h('button', { class: 'ghost small', onclick: pick }, 'Someone else')),
+      h('div', { class: 'row', style: 'margin:10px 0' },
+        tile('Appearances', rounds.length), tile('Average points', totals.length ? avg(totals).toFixed(1) : '–'),
+        tile('Best round', best ? `${best.s.total} (${fmtDate(best.ev.event_date)})` : '–'), tile('Earnings', earnings ? earnings.toFixed(2).replace(/\.00$/, '') : '0'),
+        tile('Handicap now', formatHandicap(p.handicap))),
+      rounds.length ? [
+        h('h2', {}, 'Points per hole'),
+        h('p', { class: 'muted', style: 'margin-top:0' }, `Average Stableford points on each hole, best first, with your last round (${fmtDate(last.ev.event_date)}).`),
+        h('table', {}, h('thead', {}, h('tr', {}, h('th', {}, 'Hole'), h('th', { class: 'num' }, 'Average'), h('th', { class: 'num' }, 'Last round'), h('th', { class: 'num' }, 'Vs average'))),
+          h('tbody', {}, holes.map((x) => h('tr', {}, h('td', {}, x.hole), h('td', { class: 'num' }, x.avg.toFixed(2)), h('td', { class: 'num' }, x.last ?? ''),
+            h('td', { class: 'num', style: `color:${x.last - x.avg >= 0 ? 'var(--green)' : 'var(--red)'}` }, x.last != null ? (x.last - x.avg >= 0 ? '+' : '') + (x.last - x.avg).toFixed(2) : ''))))),
+        h('h2', {}, 'Rounds'),
+        h('table', {}, h('thead', {}, h('tr', {}, h('th', {}, 'Date'), h('th', {}, 'Course'), h('th', { class: 'num' }, 'Pts'), h('th', { class: 'num' }, 'New H\'cap'), h('th', { class: 'num' }, 'Earnings'))),
+          h('tbody', {}, rounds.map((x) => h('tr', {}, h('td', {}, fmtDate(x.ev.event_date)), h('td', {}, x.ev.course), h('td', { class: 'num' }, x.s.total),
+            h('td', { class: 'num' }, x.r ? formatHandicap(x.r.new_hcap) : ''), h('td', { class: 'num' }, x.r && Number(x.r.earnings) ? x.r.earnings : ''))))),
+      ] : h('p', { class: 'muted' }, 'No rounds for this choice yet.'));
+  }
+  function pick() { current = null; fill(root, namePicker(plist, view)); }
+  seasonSel.addEventListener('change', () => current && view(current));
+  courseSel.addEventListener('change', () => current && view(current));
+  show(h('h1', {}, 'Player stats'), h('div', { class: 'row' }, seasonSel, courseSel), root);
+  const who = me.id && plist.find((p) => p.id === me.id);
+  who ? view(who) : pick();
+}
+
 async function handicapsPage() {
   const plist = (await players(true)).filter((p) => p.active);
   show(h('h1', {}, 'Handicaps'),
@@ -623,6 +672,7 @@ async function route() {
     if (parts[0] === 'e' && parts[1]) await eventPage(Number(parts[1]), parts[2] || 'signup', parts[3] ? Number(parts[3]) : null);
     else if (parts[0] === 'partners') await partnersPage();
     else if (parts[0] === 'handicaps') await handicapsPage();
+    else if (parts[0] === 'stats') await statsPage();
     else if (parts[0] === 'admin') await adminPage(parts[1], parts[2]);
     else await homePage();
   } catch (e) {
