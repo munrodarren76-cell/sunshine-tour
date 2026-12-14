@@ -432,7 +432,69 @@ async function adminEvent(id) {
     catch { window.open('https://wa.me/?text=' + encodeURIComponent(text), '_blank'); }
   }
   const signupLink = `${location.origin}${location.pathname}#/e/${id}`;
-  const share = () => sendText(startList(), 'Start list');
+  // Start list as a picture in the society's usual layout: boxes of players with
+  // handicaps and a coloured tee-time cell (blue 1st tee, yellow 10th tee).
+  function startListImage() {
+    const roundH = (x) => { const v = Math.round(Math.abs(Number(x))) * Math.sign(Number(x)); return v === 0 ? 0 : v; };
+    const groups = [];
+    for (let s = 0; s < totalSlots(ev); s++) {
+      const names = bks.filter((b) => b.slot === s).map((b) => P[b.player_id]).filter(Boolean).sort((a, b) => a.name.localeCompare(b.name));
+      if (names.length) groups.push({ s, time: teeTime(ev, s), tenth: isTenth(ev, s), players: names });
+    }
+    groups.sort((a, b) => a.time.localeCompare(b.time) || a.tenth - b.tenth);
+    const unplaced = bks.filter((b) => b.slot == null).map((b) => P[b.player_id]?.name).filter(Boolean);
+    const cols = 3, rows = Math.max(1, Math.ceil(groups.length / cols));
+    const maxP = Math.max(3, ...groups.map((g) => g.players.length));
+    const S = 2, rowH = 24, colW = [118, 42, 84], boxW = colW[0] + colW[1] + colW[2], gapX = 14, gapY = 18, pad = 16, top = 52;
+    const boxH = rowH * (maxP + 1);
+    const W = pad * 2 + cols * boxW + (cols - 1) * gapX;
+    const H = top + rows * (boxH + gapY) + rowH * 2 + (unplaced.length ? rowH : 0) + pad;
+    const c = document.createElement('canvas'); c.width = W * S; c.height = H * S;
+    const g = c.getContext('2d'); g.scale(S, S);
+    g.fillStyle = '#fff'; g.fillRect(0, 0, W, H);
+    g.fillStyle = '#000'; g.font = '15px Calibri, Arial, sans-serif'; g.textBaseline = 'middle';
+    g.fillText(`Teams, Handicaps and approx times as follows:  ${ev.title ? ev.title + ', ' : ''}${fmtDate(ev.event_date)}, ${ev.course}`, pad, 22);
+    const cell = (x, y, w, hgt, text, align = 'left', bg = null) => {
+      if (bg) { g.fillStyle = bg; g.fillRect(x, y, w, hgt); }
+      g.strokeStyle = '#000'; g.lineWidth = 1; g.strokeRect(x + .5, y + .5, w, hgt);
+      if (text != null && text !== '') { g.fillStyle = '#000'; g.textAlign = align; g.fillText(String(text), align === 'right' ? x + w - 5 : align === 'center' ? x + w / 2 : x + 5, y + hgt / 2); g.textAlign = 'left'; }
+    };
+    groups.forEach((gr, i) => {
+      const col = Math.floor(i / rows), row = i % rows;
+      const x = pad + col * (boxW + gapX), y = top + row * (boxH + gapY);
+      g.font = '14px Calibri, Arial, sans-serif';
+      cell(x, y, colW[0], rowH, 'Player'); cell(x + colW[0], y, colW[1], rowH, "H'Cap"); cell(x + colW[0] + colW[1], y, colW[2], rowH, 'Tee Time');
+      for (let k = 0; k < maxP; k++) {
+        const p = gr.players[k];
+        cell(x, y + rowH * (k + 1), colW[0], rowH, p?.name || '');
+        cell(x + colW[0], y + rowH * (k + 1), colW[1], rowH, p ? roundH(p.handicap) : '', 'right');
+      }
+      const tx = x + colW[0] + colW[1], ty = y + rowH;
+      g.fillStyle = gr.tenth ? '#ffd966' : '#d9e1f2'; g.fillRect(tx, ty, colW[2], rowH * maxP);
+      g.strokeRect(tx + .5, ty + .5, colW[2], rowH * maxP);
+      g.fillStyle = '#000'; g.textAlign = 'center'; g.font = '15px Calibri, Arial, sans-serif';
+      g.fillText(gr.time.replace(':', ''), tx + colW[2] / 2, ty + rowH * maxP / 2 - 9);
+      g.fillText(gr.tenth ? '10th Tee' : '1st Tee', tx + colW[2] / 2, ty + rowH * maxP / 2 + 9); g.textAlign = 'left';
+    });
+    const ty = top + rows * (boxH + gapY);
+    g.font = '14px Calibri, Arial, sans-serif';
+    cell(pad, ty, colW[0], rowH, 'Total'); cell(pad, ty + rowH, colW[0], rowH, groups.reduce((n, gr) => n + gr.players.length, 0), 'right');
+    if (unplaced.length) { g.fillStyle = '#000'; g.fillText(`Still to place: ${unplaced.join(', ')}`, pad, ty + rowH * 2.6); }
+    return new Promise((res) => c.toBlob(res, 'image/png'));
+  }
+  async function share() {
+    try {
+      const blob = await startListImage();
+      const file = new File([blob], `start-list-${ev.event_date}.png`, { type: 'image/png' });
+      const text = `Sunshine 🌞 Tour ${fmtDate(ev.event_date)} – scores here: ${location.origin}${location.pathname}#/e/${id}/score`;
+      if (navigator.canShare && navigator.canShare({ files: [file] })) {
+        try { await navigator.share({ files: [file], text }); return; } catch (e) { if (e.name === 'AbortError') return; }
+      }
+      const a = h('a', { href: URL.createObjectURL(blob), download: file.name }); document.body.append(a); a.click(); a.remove();
+      try { await navigator.clipboard.writeText(startList()); } catch {}
+      toast('Start list picture downloaded – attach it in WhatsApp');
+    } catch (e) { fail(e); }
+  }
   const shareSignup = () => sendText(`Sunshine 🌞 Tour sign-up for ${ev.title ? ev.title + ', ' : ''}${fmtDate(ev.event_date)} at ${ev.course}. Pick your tee time here:\n${signupLink}`, 'Sign-up link');
 
   // --- bookings: move, add, remove
