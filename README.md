@@ -8,3 +8,19 @@ Sign-up by tee time, hole-by-hole score entry, live results, playing partners an
 - Player names and handicaps are loaded separately and are not kept in this repository.
 
 Handicap rules live in `docs/handicap.js` and match the 2026 workbook.
+
+## History and charts
+
+The Results, Player history and Course stats pages show every round back to 2019, not just rounds entered in the app. They replace the Points by Date, Player History, Score byHole and Hole by Pts tabs of the Charts spreadsheet.
+
+To load the history (once):
+
+1. Run `history.sql` in Supabase > SQL Editor. It adds the `courses` table (par and stroke index), the `history_rounds` table and the `all_rounds` view.
+2. Follow the steps at the top of `google-sheets/HistoryExport.gs`. It reads Sunshine Tour (Charts) 2026 without changing it and saves `sunshine_history_rounds.csv` to Google Drive.
+3. In Supabase > Table Editor > history_rounds, choose Insert > Import data from CSV and pick that file.
+
+Rounds before 3 September 2020 have totals only. Rounds from then on have points for each hole.
+
+## Putting the app on the Google Site
+
+In Google Sites: Insert > Embed > By URL, paste the app's address (for example `https://munrodarren76-cell.github.io/sunshine-tour/#/history`), choose "Whole page", then Insert and drag it to full width. Each page of the app has its own address, so a Site page can open straight onto Results, Player history or Course stats.
