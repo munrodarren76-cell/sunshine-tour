@@ -11,7 +11,7 @@ Handicap rules live in `docs/handicap.js` and match the 2026 workbook.
 
 ## History and charts
 
-The Results, Player history and Course stats pages show every round back to 2019, not just rounds entered in the app. They replace the Points by Date, Player History, Score byHole and Hole by Pts tabs of the Charts spreadsheet.
+The Results, Player history, Course stats and All-time pages show every round back to 2019, not just rounds entered in the app. They replace the Points by Date, Player History, Score byHole and Hole by Pts tabs of the Charts spreadsheet, and the All Time Appearances sheet. `history.sql` already holds every season's appearances up to 2026; from 2027 the app counts them itself.
 
 To load the history (once):
 

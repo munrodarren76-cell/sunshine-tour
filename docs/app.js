@@ -571,6 +571,41 @@ async function holesPage(tab = 'best') {
   render();
 }
 
+// All-time appearances: seasons up to 2026 from the old sheet, later seasons counted from the app.
+async function appearancesPage() {
+  loading('All-time appearances');
+  const [seed, live] = await Promise.all([
+    q(db.from('season_appearances').select('*').range(0, 4999)),
+    q(db.from('all_rounds').select('player,round_date').eq('live', true).range(0, 9999)),
+  ]);
+  const lastSeeded = Math.max(2026, ...seed.map((r) => r.season));
+  const apps = {};
+  const add = (p, y, n) => { (apps[p] ||= {})[y] = (apps[p][y] || 0) + n; };
+  seed.forEach((r) => add(r.player, r.season, r.apps));
+  live.forEach((r) => { const y = seasonOf(r.round_date); if (y > lastSeeded) add(r.player, y, 1); });
+  const seasons = [...new Set(Object.values(apps).flatMap((o) => Object.keys(o).map(Number)))].sort((a, b) => b - a);
+  const rows = Object.entries(apps).map(([p, o]) => ({ p, o, total: Object.values(o).reduce((a, b) => a + b, 0), n: Object.values(o).filter((x) => x > 0).length }))
+    .sort((a, b) => b.total - a.total || a.p.localeCompare(b.p));
+  const meName = me.id && (await players()).find((p) => p.id === me.id)?.name;
+  const search = h('input', { type: 'search', placeholder: 'Find a player', style: 'width:100%;max-width:320px' });
+  const box = h('div', { style: 'overflow-x:auto' });
+  function render() {
+    const s = search.value.trim().toLowerCase();
+    let pos = 0, last = null;
+    const ranked = rows.map((r, i) => { if (r.total !== last) { pos = i + 1; last = r.total; } return { ...r, pos }; });
+    fill(box, h('table', { class: 'scroll cards' },
+      h('thead', {}, h('tr', {}, h('th', {}, 'Player'), h('th', { class: 'num' }, 'Total'), h('th', { class: 'num' }, 'Seasons'), seasons.map((y) => h('th', { class: 'num' }, y)))),
+      h('tbody', {}, ranked.filter((r) => !s || r.p.toLowerCase().includes(s)).map((r) => h('tr', { class: r.p === meName ? 'me' : '' },
+        h('td', {}, `${r.pos}. `, playerLink(r.p)), h('td', { class: 'num' }, h('strong', {}, r.total)), h('td', { class: 'num muted' }, r.n),
+        seasons.map((y) => h('td', { class: 'num' + (r.o[y] ? '' : ' muted') }, r.o[y] || '')))))));
+  }
+  search.addEventListener('input', render);
+  show(h('h1', {}, 'All-time appearances'),
+    h('p', { class: 'muted' }, `${rows.length} players have played on the Sunshine Tour since ${seasons[seasons.length - 1]}, with ${rows.reduce((n, r) => n + r.total, 0)} appearances between them.`),
+    search, box);
+  render();
+}
+
 async function handicapsPage() {
   const plist = (await players(true)).filter((p) => p.active);
   show(h('h1', {}, 'Handicaps'),
@@ -893,6 +928,7 @@ async function route() {
     else if (parts[0] === 'partners') await partnersPage();
     else if (parts[0] === 'handicaps') await handicapsPage();
     else if (parts[0] === 'stats') await statsPage(parts[1] ? decodeURIComponent(parts[1]) : null);
+    else if (parts[0] === 'appearances') await appearancesPage();
     else if (parts[0] === 'history') await historyPage(parts[1]);
     else if (parts[0] === 'holes') await holesPage(parts[1] || 'best');
     else if (parts[0] === 'admin') await adminPage(parts[1], parts[2]);

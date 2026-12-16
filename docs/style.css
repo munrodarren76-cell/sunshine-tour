@@ -68,3 +68,4 @@ table.mini tr.lead td { font-weight:600; }
 .key.dot { background:#9bb5a3; width:8px; height:8px; border-radius:50%; }
 .key.trend { background:var(--sun); }
 main a { color:var(--green); }
+tr.me td { background:var(--green-l); font-weight:600; }
