@@ -302,53 +302,308 @@ async function partnersPage() {
   who ? view(who) : pick();
 }
 
-async function statsPage() {
-  const [plist, evs, scores, results] = await Promise.all([players(), q(db.from('events').select('*')), q(db.from('scores').select('*')), q(db.from('results').select('*'))]);
-  const E = byId(evs); const R = Object.fromEntries(results.map((r) => [r.event_id + ':' + r.player_id, r]));
-  const seasons = [...new Set(evs.map((e) => seasonOf(e.event_date)))].sort((a, b) => b - a);
-  const courses = [...new Set(evs.map((e) => e.course))].sort();
-  const seasonSel = h('select', {}, h('option', { value: '' }, 'All time'), seasons.map((y) => h('option', { value: y }, `${y - 1}/${String(y).slice(2)} season`)));
-  const courseSel = h('select', {}, h('option', { value: '' }, 'All courses'), courses.map((c) => h('option', { value: c, selected: c === 'WWGC' }, c)));
-  const root = h('div'); let current = null;
-  const avg = (xs) => xs.length ? xs.reduce((a, b) => a + b, 0) / xs.length : null;
+// ---------- history and charts (all rounds: the old spreadsheets plus the app) ----------
+let roundsCache = null, coursesCache = null;
+async function allRounds() {
+  if (roundsCache) return roundsCache;
+  const page = (from) => db.from('all_rounds').select('*').order('round_date').order('key').range(from, from + 999);
+  const first = await page(0).then((r) => { if (r.error) throw r.error; return r; });
+  const out = [...first.data];
+  if (first.data.length === 1000) {
+    for (let from = 1000; ; from += 4000) {
+      const pages = await Promise.all([0, 1, 2, 3].map((k) => q(page(from + k * 1000))));
+      pages.forEach((p) => out.push(...p));
+      if (pages.some((p) => p.length < 1000)) break;
+    }
+  }
+  out.forEach((r) => { r.earnings = Number(r.earnings || 0); r.new_hcap = r.new_hcap == null ? null : Number(r.new_hcap); });
+  return (roundsCache = out);
+}
+async function courseCards() {
+  if (!coursesCache) coursesCache = Object.fromEntries((await q(db.from('courses').select('*'))).map((c) => [c.code, c]));
+  return coursesCache;
+}
+const avgOf = (xs) => (xs.length ? xs.reduce((a, b) => a + b, 0) / xs.length : null);
+const money = (n) => '£' + Number(n || 0).toFixed(2);
+const shortDate = (d) => new Date(d + 'T12:00:00').toLocaleDateString('en-GB', { day: '2-digit', month: '2-digit', year: '2-digit' });
+const seasonLabel = (y) => `${y - 1}/${String(y).slice(2)} season`;
+const playerLink = (name) => h('a', { href: '#/stats/' + encodeURIComponent(name) }, name);
+
+// A "which rounds" picker shared by the chart pages: a season, the last 12 months, all time, a start date or one day.
+function periodPicker(rounds, onChange, { initial = 'season', days = false } = {}) {
+  const seasons = [...new Set(rounds.map((r) => seasonOf(r.round_date)))].sort((a, b) => b - a);
+  const sel = h('select', {},
+    h('option', { value: 'season' }, 'This season'), h('option', { value: '12m' }, 'Last 12 months'),
+    seasons.map((y) => h('option', { value: 's' + y }, seasonLabel(y))), h('option', { value: 'all' }, 'All time'),
+    h('option', { value: 'since' }, 'Since a date…'), days ? h('option', { value: 'day' }, 'One day…') : null);
+  sel.value = initial;
+  const since = h('input', { type: 'date', value: seasonRange(seasonOf(today()))[0] });
+  const daySel = h('select', {});
+  const extra = h('span');
+  const fillDays = (course) => {
+    const ds = [...new Set(rounds.filter((r) => !course || r.course === course).map((r) => r.round_date))].sort().reverse();
+    const keep = daySel.value;
+    fill(daySel, ds.map((d) => h('option', { value: d }, fmtDate(d))));
+    if (ds.includes(keep)) daySel.value = keep;
+  };
+  fillDays();
+  function range() {
+    const v = sel.value;
+    if (v === 'season') return seasonRange(seasonOf(today()));
+    if (v === '12m') { const d = new Date(); d.setFullYear(d.getFullYear() - 1); return [d.toISOString().slice(0, 10), '9999-12-31']; }
+    if (v === 'all') return ['0000-01-01', '9999-12-31'];
+    if (v === 'since') return [since.value || '0000-01-01', '9999-12-31'];
+    if (v === 'day') return [daySel.value, daySel.value];
+    return seasonRange(Number(v.slice(1)));
+  }
+  const describe = () => {
+    const v = sel.value;
+    return v === 'since' ? `since ${fmtDate(since.value)}` : v === 'day' ? `on ${fmtDate(daySel.value)}` : v === 'all' ? 'all time'
+      : v === '12m' ? 'in the last 12 months' : v === 'season' ? `in the ${seasonLabel(seasonOf(today()))}` : `in the ${seasonLabel(Number(v.slice(1)))}`;
+  };
+  const sync = () => { fill(extra, sel.value === 'since' ? since : sel.value === 'day' ? daySel : null); onChange(); };
+  sel.addEventListener('change', sync); since.addEventListener('change', onChange); daySel.addEventListener('change', onChange);
+  fill(extra, sel.value === 'since' ? since : sel.value === 'day' ? daySel : null);
+  return { el: h('span', { class: 'row' }, sel, extra), range, describe, fillDays };
+}
+function courseSelect(rounds, { all = true, initial = 'WWGC', holesOnly = false } = {}) {
+  const courses = [...new Set(rounds.filter((r) => !holesOnly || r.holes).map((r) => r.course))].sort();
+  return h('select', {}, all ? h('option', { value: '' }, 'All courses') : null,
+    courses.map((c) => h('option', { value: c, selected: c === initial }, c)));
+}
+function loading(title) { show(h('h1', {}, title), h('p', { class: 'muted' }, 'Loading every round since the first Sunshine Tour…')); }
+
+// Points by date: every card from one day, best score on each hole picked out.
+async function historyPage(date) {
+  loading('Results by date');
+  const rounds = await allRounds();
+  const dates = [...new Set(rounds.map((r) => r.round_date))].sort().reverse();
+  if (!dates.length) return show(h('h1', {}, 'Results by date'), h('p', { class: 'muted' }, 'No rounds yet. The organiser needs to import the history (see the README).'));
+  const sel = h('select', {}, dates.map((d) => h('option', { value: d }, fmtDate(d) + ' · ' + rounds.find((r) => r.round_date === d).course)));
+  sel.value = dates.includes(date) ? date : dates[0];
+  const root = h('div');
+  const go = (step) => { const i = dates.indexOf(sel.value) + step; if (i >= 0 && i < dates.length) { sel.value = dates[i]; render(); } };
+  function render() {
+    history.replaceState(null, '', '#/history/' + sel.value);
+    const day = rounds.filter((r) => r.round_date === sel.value).sort((a, b) => b.total - a.total || a.player.localeCompare(b.player));
+    const withHoles = day.filter((r) => r.holes);
+    const best = Array.from({ length: 18 }, (_, i) => Math.max(...withHoles.map((r) => r.holes[i])));
+    const holeAvg = Array.from({ length: 18 }, (_, i) => avgOf(withHoles.map((r) => r.holes[i])));
+    const teams = {};
+    day.forEach((r) => { if (r.team) (teams[r.team] ||= []).push(r); });
+    let pos = 0, last = null;
+    const showHoles = withHoles.length > 0;
+    fill(root,
+      h('p', { class: 'muted' }, `${day.length} players · ${day[0].course} · winner ${day.filter((r) => r.total === day[0].total).map((r) => r.player).join(' & ')} with ${day[0].total} pts`),
+      h('div', { style: 'overflow-x:auto' }, h('table', { class: 'scroll cards' },
+        h('thead', {}, h('tr', {}, h('th', {}, 'Player'), h('th', {}, 'Team'), showHoles ? best.map((_, i) => h('th', { class: 'num' }, i + 1)) : null,
+          h('th', { class: 'num' }, 'Pts'), h('th', { class: 'num' }, 'H\'cap'), h('th', { class: 'num' }, 'Won'))),
+        h('tbody', {}, day.map((r, i) => {
+          if (r.total !== last) { pos = i + 1; last = r.total; }
+          return h('tr', {}, h('td', {}, `${pos}. `, playerLink(r.player), r.team_win ? ' 🏆' : ''), h('td', {}, r.team || ''),
+            showHoles ? (r.holes || Array(18).fill('')).map((x, k) => h('td', { class: 'num' + (r.holes && x === best[k] ? ' best' : '') }, x)) : null,
+            h('td', { class: 'num' }, h('strong', {}, r.total)), h('td', { class: 'num' }, r.new_hcap != null ? formatHandicap(r.new_hcap) : ''),
+            h('td', { class: 'num' }, r.earnings ? money(r.earnings) : ''));
+        }),
+        showHoles ? h('tr', { class: 'avg' }, h('td', {}, 'Average'), h('td', {}), holeAvg.map((x) => h('td', { class: 'num' }, x.toFixed(1))),
+          h('td', { class: 'num' }, avgOf(day.map((r) => r.total)).toFixed(1)), h('td', {}), h('td', {})) : null))),
+      showHoles ? h('p', { class: 'muted', style: 'font-size:.85rem' }, 'Highlighted: the best score on each hole that day.') : null,
+      Object.keys(teams).length > 1 ? [h('h2', {}, 'Teams'), h('table', {}, h('thead', {}, h('tr', {}, h('th', {}, 'Team'), h('th', {}, 'Players'), h('th', { class: 'num' }, 'Total pts'))),
+        h('tbody', {}, Object.entries(teams).sort((a, b) => b[1].reduce((n, r) => n + r.total, 0) - a[1].reduce((n, r) => n + r.total, 0))
+          .map(([t, rs]) => h('tr', {}, h('td', {}, t, rs.some((r) => r.team_win) ? ' 🏆' : ''), h('td', {}, rs.map((r) => r.player).join(', ')), h('td', { class: 'num' }, rs.reduce((n, r) => n + r.total, 0))))))] : null);
+  }
+  sel.addEventListener('change', render);
+  show(h('h1', {}, 'Results by date'),
+    h('div', { class: 'row' }, h('button', { class: 'ghost small', onclick: () => go(1) }, '‹ Older'), sel, h('button', { class: 'ghost small', onclick: () => go(-1) }, 'Newer ›')), root);
+  render();
+}
+
+// A small line chart: points in each round, with the 9-round average.
+function pointsChart(rounds) {
+  const xs = [...rounds].sort((a, b) => a.round_date.localeCompare(b.round_date));
+  if (xs.length < 2) return null;
+  const W = 700, H = 220, L = 34, R = 10, T = 12, B = 26;
+  const pts = xs.map((r) => r.total);
+  const lo = Math.min(...pts) - 2, hi = Math.max(...pts) + 2;
+  const x = (i) => L + (i * (W - L - R)) / (xs.length - 1);
+  const y = (v) => T + ((hi - v) * (H - T - B)) / (hi - lo);
+  const mov = pts.map((_, i) => (i >= 8 ? avgOf(pts.slice(i - 8, i + 1)) : null));
+  const line = mov.map((v, i) => (v == null ? null : `${x(i).toFixed(1)},${y(v).toFixed(1)}`)).filter(Boolean).join(' ');
+  const ns = 'http://www.w3.org/2000/svg';
+  const s = (tag, attrs, text) => { const e = document.createElementNS(ns, tag); for (const k in attrs) e.setAttribute(k, attrs[k]); if (text != null) e.textContent = text; return e; };
+  const svg = s('svg', { viewBox: `0 0 ${W} ${H}`, class: 'chart', role: 'img', 'aria-label': 'Points in each round' });
+  const step = Math.max(2, Math.ceil((hi - lo) / 5 / 2) * 2);
+  for (let v = Math.ceil(lo / step) * step; v <= hi; v += step) {
+    svg.append(s('line', { x1: L, x2: W - R, y1: y(v), y2: y(v), class: 'grid' }), s('text', { x: L - 6, y: y(v) + 4, 'text-anchor': 'end' }, v));
+  }
+  const years = [];
+  xs.forEach((r, i) => { const yr = r.round_date.slice(0, 4); if (!years.length || years[years.length - 1].yr !== yr) years.push({ yr, i }); });
+  const every = Math.ceil(years.length / 8);
+  years.forEach((yy, k) => { if (k % every === 0) svg.append(s('text', { x: x(yy.i), y: H - 6, 'text-anchor': 'start' }, yy.yr)); });
+  xs.forEach((r, i) => { const c = s('circle', { cx: x(i), cy: y(r.total), r: xs.length > 150 ? 2 : 3.5, class: 'dot' }); c.append(s('title', {}, `${fmtDate(r.round_date)}: ${r.total} pts`)); svg.append(c); });
+  if (line) svg.append(s('polyline', { points: line, class: 'trend' }));
+  return h('div', { class: 'card' }, h('div', { class: 'row', style: 'font-size:.85rem;gap:14px' },
+    h('span', {}, h('span', { class: 'key dot' }), ' Points each round'), line ? h('span', {}, h('span', { class: 'key trend' }), ' 9-round average') : null), svg);
+}
+
+// Player history: every round a player has played, with filters like the Charts sheet.
+async function statsPage(name) {
+  loading('Player history');
+  const [rounds, plist] = await Promise.all([allRounds(), players()]);
+  const known = new Set(plist.map((p) => p.name));
+  const everyone = [...new Set([...plist.map((p) => p.name), ...rounds.map((r) => r.player)])].sort((a, b) => a.localeCompare(b))
+    .map((n) => ({ name: n, active: true, current: plist.find((p) => p.name === n) }));
+  const courseSel = courseSelect(rounds, { initial: '' });
+  const orderSel = h('select', {}, h('option', { value: 'recent' }, 'Most recent first'), h('option', { value: 'best' }, 'Best first'));
+  const period = periodPicker(rounds, () => current && view(current), { initial: 'all' });
+  const root = h('div'); let current = null, showAll = false;
+  const meName = me.id && plist.find((p) => p.id === me.id)?.name;
   function view(p) {
-    current = p; me.id = me.id || p.id;
-    const rounds = scores.filter((s) => s.player_id === p.id && E[s.event_id]
-      && (!seasonSel.value || seasonOf(E[s.event_id].event_date) === Number(seasonSel.value))
-      && (!courseSel.value || E[s.event_id].course === courseSel.value))
-      .map((s) => ({ s, ev: E[s.event_id], r: R[s.event_id + ':' + p.id] }))
-      .sort((a, b) => b.ev.event_date.localeCompare(a.ev.event_date));
-    const totals = rounds.map((x) => x.s.total);
-    const earnings = rounds.reduce((n, x) => n + Number(x.r?.earnings || 0), 0);
-    const best = rounds.reduce((b, x) => (!b || x.s.total > b.s.total ? x : b), null);
-    const last = rounds[0];
-    const holes = Array.from({ length: 18 }, (_, i) => ({ hole: i + 1, avg: avg(rounds.map((x) => x.s.holes[i])), last: last?.s.holes[i] }))
-      .sort((a, b) => b.avg - a.avg);
+    if (current !== p) showAll = false;
+    current = p;
+    history.replaceState(null, '', '#/stats/' + encodeURIComponent(p.name));
+    const [from, to] = period.range();
+    const mine = rounds.filter((r) => r.player === p.name);
+    const sel = mine.filter((r) => r.round_date >= from && r.round_date <= to && (!courseSel.value || r.course === courseSel.value));
+    const chrono = [...sel].sort((a, b) => a.round_date.localeCompare(b.round_date));
+    const hc9 = new Map(chrono.map((r, i) => {
+      const hs = chrono.slice(Math.max(0, i - 8), i + 1).map((x) => x.new_hcap).filter((v) => v != null);
+      return [r.key, i >= 8 && hs.length ? avgOf(hs) : null];
+    }));
+    const list = orderSel.value === 'best' ? [...sel].sort((a, b) => b.total - a.total || b.round_date.localeCompare(a.round_date)) : [...chrono].reverse();
+    const holeRounds = chrono.filter((r) => r.holes);
+    const last = holeRounds[holeRounds.length - 1];
+    const holes = Array.from({ length: 18 }, (_, i) => ({ hole: i + 1, avg: avgOf(holeRounds.map((r) => r.holes[i])), last: last?.holes[i] })).sort((a, b) => b.avg - a.avg);
+    const best = sel.reduce((b, r) => (!b || r.total > b.total ? r : b), null);
+    const earnings = sel.reduce((n, r) => n + r.earnings, 0);
     const tile = (label, value) => h('div', { class: 'card', style: 'flex:1;min-width:120px;margin:0' }, h('div', { class: 'muted', style: 'font-size:.85rem' }, label), h('div', { style: 'font-size:1.4rem;font-weight:700' }, value));
     fill(root,
       h('div', { class: 'row spread' }, h('h2', { style: 'margin:0' }, p.name), h('button', { class: 'ghost small', onclick: pick }, 'Someone else')),
+      h('p', { class: 'muted', style: 'margin:4px 0' }, mine.length ? `First round ${fmtDate(mine[0].round_date)} · ${mine.length} rounds in all` : 'No rounds yet.'),
       h('div', { class: 'row', style: 'margin:10px 0' },
-        tile('Appearances', rounds.length), tile('Average points', totals.length ? avg(totals).toFixed(1) : '–'),
-        tile('Best round', best ? `${best.s.total} (${fmtDate(best.ev.event_date)})` : '–'), tile('Earnings', earnings ? earnings.toFixed(2).replace(/\.00$/, '') : '0'),
-        tile('Handicap now', formatHandicap(p.handicap))),
-      rounds.length ? [
-        h('h2', {}, 'Points per hole'),
-        h('p', { class: 'muted', style: 'margin-top:0' }, `Average Stableford points on each hole, best first, with your last round (${fmtDate(last.ev.event_date)}).`),
-        h('table', {}, h('thead', {}, h('tr', {}, h('th', {}, 'Hole'), h('th', { class: 'num' }, 'Average'), h('th', { class: 'num' }, 'Last round'), h('th', { class: 'num' }, 'Vs average'))),
-          h('tbody', {}, holes.map((x) => h('tr', {}, h('td', {}, x.hole), h('td', { class: 'num' }, x.avg.toFixed(2)), h('td', { class: 'num' }, x.last ?? ''),
-            h('td', { class: 'num', style: `color:${x.last - x.avg >= 0 ? 'var(--green)' : 'var(--red)'}` }, x.last != null ? (x.last - x.avg >= 0 ? '+' : '') + (x.last - x.avg).toFixed(2) : ''))))),
+        tile('Appearances', sel.length), tile('Average points', sel.length ? avgOf(sel.map((r) => r.total)).toFixed(1) : '–'),
+        tile('Best round', best ? `${best.total} (${shortDate(best.round_date)})` : '–'), tile('Earnings', money(earnings)),
+        tile('Handicap now', p.current ? formatHandicap(p.current.handicap) : mine.length && mine[mine.length - 1].new_hcap != null ? formatHandicap(mine[mine.length - 1].new_hcap) : '–')),
+      sel.length ? [
+        pointsChart(sel),
+        holeRounds.length ? [
+          h('h2', {}, 'Points per hole'),
+          h('p', { class: 'muted', style: 'margin-top:0' }, `Average Stableford points on each hole ${period.describe()}${courseSel.value ? ' at ' + courseSel.value : ''}, best first, against the last round (${fmtDate(last.round_date)}).`),
+          h('table', {}, h('thead', {}, h('tr', {}, h('th', {}, 'Hole'), h('th', { class: 'num' }, 'Average'), h('th', { class: 'num' }, 'Last round'), h('th', { class: 'num' }, 'Vs average'))),
+            h('tbody', {}, holes.map((x) => h('tr', {}, h('td', {}, x.hole), h('td', { class: 'num' }, x.avg.toFixed(2)), h('td', { class: 'num' }, x.last ?? ''),
+              h('td', { class: 'num', style: `color:${x.last - x.avg >= 0 ? 'var(--green)' : 'var(--red)'}` }, (x.last - x.avg >= 0 ? '+' : '') + (x.last - x.avg).toFixed(2)))))),
+        ] : null,
         h('h2', {}, 'Rounds'),
-        h('table', {}, h('thead', {}, h('tr', {}, h('th', {}, 'Date'), h('th', {}, 'Course'), h('th', { class: 'num' }, 'Pts'), h('th', { class: 'num' }, 'New H\'cap'), h('th', { class: 'num' }, 'Earnings'))),
-          h('tbody', {}, rounds.map((x) => h('tr', {}, h('td', {}, fmtDate(x.ev.event_date)), h('td', {}, x.ev.course), h('td', { class: 'num' }, x.s.total),
-            h('td', { class: 'num' }, x.r ? formatHandicap(x.r.new_hcap) : ''), h('td', { class: 'num' }, x.r && Number(x.r.earnings) ? x.r.earnings : ''))))),
-      ] : h('p', { class: 'muted' }, 'No rounds for this choice yet.'));
+        h('table', {}, h('thead', {}, h('tr', {}, h('th', {}, 'Date'), h('th', {}, 'Course'), h('th', { class: 'num' }, 'Pts'), h('th', { class: 'num' }, 'New H\'cap'), h('th', { class: 'num' }, '9-game avg'), h('th', { class: 'num' }, 'Earnings'))),
+          h('tbody', {}, list.slice(0, showAll ? list.length : 40).map((r) => h('tr', {}, h('td', {}, h('a', { href: '#/history/' + r.round_date }, shortDate(r.round_date))), h('td', {}, r.course),
+            h('td', { class: 'num' }, r.total, r.team_win ? ' 🏆' : ''), h('td', { class: 'num' }, r.new_hcap != null ? formatHandicap(r.new_hcap) : ''),
+            h('td', { class: 'num muted' }, hc9.get(r.key) != null ? hc9.get(r.key).toFixed(1) : ''), h('td', { class: 'num' }, r.earnings ? money(r.earnings) : ''))))),
+        !showAll && list.length > 40 ? h('button', { class: 'ghost small', style: 'margin-top:8px', onclick: () => { showAll = true; view(p); } }, `Show all ${list.length} rounds`) : null,
+      ] : h('p', { class: 'muted' }, 'No rounds for this choice.'));
   }
-  function pick() { current = null; fill(root, namePicker(plist, view)); }
-  seasonSel.addEventListener('change', () => current && view(current));
-  courseSel.addEventListener('change', () => current && view(current));
-  show(h('h1', {}, 'Player stats'), h('div', { class: 'row' }, seasonSel, courseSel), root);
-  const who = me.id && plist.find((p) => p.id === me.id);
-  who ? view(who) : pick();
+  function pick() {
+    current = null;
+    const showAll = h('input', { type: 'checkbox' });
+    const box = h('div');
+    const draw = () => fill(box, namePicker(everyone.filter((p) => showAll.checked || known.has(p.name)), view, { prompt: 'Find a player' }));
+    showAll.addEventListener('change', draw);
+    fill(root, h('label', {}, showAll, ' Include past members'), box);
+    draw();
+  }
+  [courseSel, orderSel].forEach((el) => el.addEventListener('change', () => current && view(current)));
+  show(h('h1', {}, 'Player history'), h('div', { class: 'row' }, period.el, courseSel, orderSel), root);
+  const want = name ? everyone.find((p) => p.name.toLowerCase() === name.toLowerCase()) : meName && everyone.find((p) => p.name === meName);
+  want ? view(want) : pick();
+}
+
+// Course stats: "Best on each hole" (Score by hole) and "How the course played" (Hole by Pts).
+async function holesPage(tab = 'best') {
+  loading('Course stats');
+  const [rounds, cards] = await Promise.all([allRounds(), courseCards()]);
+  const hr = rounds.filter((r) => r.holes);
+  const courseSel = courseSelect(hr, { all: false, holesOnly: true });
+  const root = h('div');
+  const tabs = h('div', { class: 'tabs' }, [['best', 'Best on each hole'], ['played', 'How the course played']].map(([k, label]) =>
+    h('a', { href: `#/holes/${k}`, class: k === tab ? 'on' : '' }, label)));
+  const minApps = h('input', { type: 'number', min: '1', value: localStorage.getItem('sst_minapps') || '10', style: 'width:5em' });
+  const period = periodPicker(hr, render, { initial: tab === 'played' ? 'day' : '12m', days: tab === 'played' });
+  period.fillDays(courseSel.value);
+  courseSel.addEventListener('change', () => { period.fillDays(courseSel.value); render(); });
+  minApps.addEventListener('change', () => { localStorage.setItem('sst_minapps', minApps.value); render(); });
+  let sortBy = 'avg';
+  function render() {
+    const [from, to] = period.range();
+    const sel = hr.filter((r) => r.course === courseSel.value && r.round_date >= from && r.round_date <= to);
+    const card = cards[courseSel.value];
+    if (!sel.length) return fill(root, h('p', { class: 'muted' }, 'No hole-by-hole scores for this choice.'));
+    const holeAvg = Array.from({ length: 18 }, (_, i) => avgOf(sel.map((r) => r.holes[i])));
+    const info = (i) => (card?.par ? ` · par ${card.par[i]} · SI ${card.si[i]}` : '');
+    if (tab === 'best') {
+      const min = Number(minApps.value) || 1;
+      const byPlayer = {};
+      sel.forEach((r) => (byPlayer[r.player] ||= []).push(r));
+      const qualified = Object.entries(byPlayer).filter(([, rs]) => rs.length >= min);
+      fill(root,
+        h('p', { class: 'muted' }, `${sel.length} rounds ${period.describe()} · ${qualified.length} players with at least ${min} rounds at ${courseSel.value}.`),
+        h('div', { class: 'holegrid' }, holeAvg.map((a, i) => {
+          const top = qualified.map(([n, rs]) => ({ n, apps: rs.length, avg: avgOf(rs.map((r) => r.holes[i])) })).sort((x, y) => y.avg - x.avg || y.apps - x.apps).slice(0, 5);
+          return h('div', { class: 'card' }, h('div', { class: 'row spread' }, h('strong', {}, `Hole ${i + 1}`), h('span', { class: 'muted', style: 'font-size:.85rem' }, `avg ${a.toFixed(2)}${info(i)}`)),
+            h('table', { class: 'mini' }, h('tbody', {}, top.map((t, k) => h('tr', { class: k === 0 ? 'lead' : '' }, h('td', {}, k === 0 ? '🥇 ' : '', playerLink(t.n)),
+              h('td', { class: 'num' }, t.avg.toFixed(2)), h('td', { class: 'num muted' }, `${t.apps}`))))));
+        })),
+        h('p', { class: 'muted', style: 'font-size:.85rem' }, 'Each line: average Stableford points on the hole, then the number of rounds played. Only players with at least the minimum number of rounds count.'));
+    } else {
+      const parTotal = card?.par ? card.par.reduce((a, b) => a + b, 0) : null;
+      const rows = holeAvg.map((a, i) => ({ hole: i + 1, a, par: card?.par?.[i], si: card?.si?.[i] }));
+      rows.sort(sortBy === 'avg' ? (x, y) => y.a - x.a : (x, y) => x.hole - y.hole);
+      const max = Math.max(...holeAvg, 3);
+      const th = (label, key, cls) => h('th', { class: cls }, key ? h('a', { href: 'javascript:void 0', onclick: () => { sortBy = key; render(); } }, label) : label);
+      fill(root,
+        h('p', { class: 'muted' }, `${sel.length} rounds ${period.describe()} at ${courseSel.value}. Average total ${avgOf(sel.map((r) => r.total)).toFixed(2)} pts${parTotal ? `, par ${parTotal}` : ''}.`),
+        h('table', {}, h('thead', {}, h('tr', {}, th('Hole', 'hole'), h('th', { class: 'num' }, 'Par'), h('th', { class: 'num' }, 'SI'), th('Average', 'avg', 'num'), h('th', { style: 'width:40%' }, ''))),
+          h('tbody', {}, rows.map((r) => h('tr', {}, h('td', {}, r.hole), h('td', { class: 'num' }, r.par ?? ''), h('td', { class: 'num' }, r.si ?? ''), h('td', { class: 'num' }, r.a.toFixed(2)),
+            h('td', {}, h('div', { class: 'bar' + (r.a >= 2 ? ' good' : '') , style: `width:${(r.a / max) * 100}%` })))))),
+        h('p', { class: 'muted', style: 'font-size:.85rem' }, 'Easiest holes first. Tap Hole or Average to change the order. 2 points is net par.'));
+    }
+  }
+  show(h('h1', {}, 'Course stats'), tabs,
+    h('div', { class: 'row' }, courseSel, period.el, tab === 'best' ? h('span', { class: 'row' }, 'Min rounds', minApps) : null), root);
+  render();
+}
+
+// All-time appearances: seasons up to 2026 from the old sheet, later seasons counted from the app.
+async function appearancesPage() {
+  loading('All-time appearances');
+  const [seed, live] = await Promise.all([
+    q(db.from('season_appearances').select('*').range(0, 4999)),
+    q(db.from('all_rounds').select('player,round_date').eq('live', true).range(0, 9999)),
+  ]);
+  const lastSeeded = Math.max(2026, ...seed.map((r) => r.season));
+  const apps = {};
+  const add = (p, y, n) => { (apps[p] ||= {})[y] = (apps[p][y] || 0) + n; };
+  seed.forEach((r) => add(r.player, r.season, r.apps));
+  live.forEach((r) => { const y = seasonOf(r.round_date); if (y > lastSeeded) add(r.player, y, 1); });
+  const seasons = [...new Set(Object.values(apps).flatMap((o) => Object.keys(o).map(Number)))].sort((a, b) => b - a);
+  const rows = Object.entries(apps).map(([p, o]) => ({ p, o, total: Object.values(o).reduce((a, b) => a + b, 0), n: Object.values(o).filter((x) => x > 0).length }))
+    .sort((a, b) => b.total - a.total || a.p.localeCompare(b.p));
+  const meName = me.id && (await players()).find((p) => p.id === me.id)?.name;
+  const search = h('input', { type: 'search', placeholder: 'Find a player', style: 'width:100%;max-width:320px' });
+  const box = h('div', { style: 'overflow-x:auto' });
+  function render() {
+    const s = search.value.trim().toLowerCase();
+    let pos = 0, last = null;
+    const ranked = rows.map((r, i) => { if (r.total !== last) { pos = i + 1; last = r.total; } return { ...r, pos }; });
+    fill(box, h('table', { class: 'scroll cards' },
+      h('thead', {}, h('tr', {}, h('th', {}, 'Player'), h('th', { class: 'num' }, 'Total'), h('th', { class: 'num' }, 'Seasons'), seasons.map((y) => h('th', { class: 'num' }, y)))),
+      h('tbody', {}, ranked.filter((r) => !s || r.p.toLowerCase().includes(s)).map((r) => h('tr', { class: r.p === meName ? 'me' : '' },
+        h('td', {}, `${r.pos}. `, playerLink(r.p)), h('td', { class: 'num' }, h('strong', {}, r.total)), h('td', { class: 'num muted' }, r.n),
+        seasons.map((y) => h('td', { class: 'num' + (r.o[y] ? '' : ' muted') }, r.o[y] || '')))))));
+  }
+  search.addEventListener('input', render);
+  show(h('h1', {}, 'All-time appearances'),
+    h('p', { class: 'muted' }, `${rows.length} players have played on the Sunshine Tour since ${seasons[seasons.length - 1]}, with ${rows.reduce((n, r) => n + r.total, 0)} appearances between them.`),
+    search, box);
+  render();
 }
 
 async function handicapsPage() {
@@ -672,7 +927,10 @@ async function route() {
     if (parts[0] === 'e' && parts[1]) await eventPage(Number(parts[1]), parts[2] || 'signup', parts[3] ? Number(parts[3]) : null);
     else if (parts[0] === 'partners') await partnersPage();
     else if (parts[0] === 'handicaps') await handicapsPage();
-    else if (parts[0] === 'stats') await statsPage();
+    else if (parts[0] === 'stats') await statsPage(parts[1] ? decodeURIComponent(parts[1]) : null);
+    else if (parts[0] === 'appearances') await appearancesPage();
+    else if (parts[0] === 'history') await historyPage(parts[1]);
+    else if (parts[0] === 'holes') await holesPage(parts[1] || 'best');
     else if (parts[0] === 'admin') await adminPage(parts[1], parts[2]);
     else await homePage();
   } catch (e) {
