@@ -9,6 +9,18 @@ Sign-up by tee time, hole-by-hole score entry, live results, playing partners an
 
 Handicap rules live in `docs/handicap.js` and match the 2026 workbook.
 
+## Weekly team games
+
+Each event has a team game, picked on the organiser's event page (or when creating the event). Teams are the tee-time groups, and the results page works out each group's team score from the hole-by-hole Stableford points. The leading group is picked as the team winner by default when finalising.
+
+Games so far: Total points, 3x Multiplier and 4x Multiplier. The rules live in `docs/teamgames.js`, one entry per game, so a new game is one short entry there.
+
+To switch this on in an existing database, run this once in Supabase > SQL Editor:
+
+```sql
+alter table events add column if not exists team_game text not null default 'total';
+```
+
 ## History and charts
 
 The Results, Player history, Course stats and All-time pages show every round back to 2019, not just rounds entered in the app. They replace the Points by Date, Player History, Score byHole and Hole by Pts tabs of the Charts spreadsheet, and the All Time Appearances sheet. `history.sql` already holds every season's appearances up to 2026; from 2027 the app counts them itself.
