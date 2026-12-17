@@ -13,8 +13,8 @@
 
 const SUPABASE_URL = 'https://xfkxauhaenazqfazwkrb.supabase.co';
 const SUPABASE_KEY = 'sb_publishable_fa64Vf3vvLFyVCezTmjkiQ_VMCPt6CM';
-const SEASON_FROM = '2026-11-01'; // 2027 season: rounds from 1 November 2026
-const SEASON_TO = '2027-10-31';
+const SEASON_FROM = '2026-11-11'; // 2027 season: 1 December 2026 to 10 November 2027 (anything after 10 November 2026 counts)
+const SEASON_TO = '2027-11-10';
 
 function onOpen() {
   SpreadsheetApp.getUi().createMenu('Sunshine Tour').addItem('Refresh now', 'refresh').addToUi();

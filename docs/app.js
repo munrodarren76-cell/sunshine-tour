@@ -46,8 +46,11 @@ function teeTime(ev, slot) {
 function fmtDate(d) {
   return new Date(d + 'T12:00:00').toLocaleDateString('en-GB', { weekday: 'short', day: 'numeric', month: 'short', year: 'numeric' });
 }
-function seasonOf(d) { const x = new Date(d + 'T12:00:00'); return x.getMonth() >= 10 ? x.getFullYear() + 1 : x.getFullYear(); }
-function seasonRange(season) { return [`${season - 1}-11-01`, `${season}-10-31`]; }
+// A season runs from 1 December to 10 November and is named after the year it ends in.
+// Anything played in the gap (11 to 30 November) counts towards the season about to start.
+const SEASON_END = '11-10';
+function seasonOf(d) { const y = Number(d.slice(0, 4)); return d.slice(5) > SEASON_END ? y + 1 : y; }
+function seasonRange(season) { return [`${season - 1}-11-11`, `${season}-${SEASON_END}`]; }
 const today = () => new Date().toISOString().slice(0, 10);
 
 // The player using this phone, remembered between visits.
