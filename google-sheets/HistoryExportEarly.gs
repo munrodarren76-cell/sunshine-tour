@@ -148,6 +148,8 @@ function readAppearances_() {
 
 // "Walker" in 2016 -> "Walker,T" (the Walker who played that year); "Brown" -> "Browner"; "Greatley Snr" -> the Greatley with that many games.
 function matchName_(old, season, count, apps) {
+  const FIXES = { ewan: 'Kent', wurtz: 'Worts' }; // confirmed by Darren
+  if (FIXES[old.toLowerCase().trim()]) return FIXES[old.toLowerCase().trim()];
   const norm = (s) => s.toLowerCase().replace(/\b(snr|jnr|sr|jr)\b/g, '').replace(/[^a-z]/g, '');
   const names = Object.keys(apps);
   const exact = names.filter((n) => n.toLowerCase().replace(/[^a-z]/g, '') === old.toLowerCase().replace(/[^a-z]/g, ''));
