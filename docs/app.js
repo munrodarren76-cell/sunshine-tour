@@ -58,8 +58,9 @@ const today = () => new Date().toISOString().slice(0, 10);
 // cards: the courses table by code (for each hole's par).
 function teamStandings(ev, bks, scores, cards = {}) {
   const game = teamGame(ev.team_game);
-  const par = cards[ev.course]?.par || null;
-  if (game.needsPar && !par) return { game, list: [], missingPar: true };
+  const course = cards[ev.course] || null;
+  const missing = game.needs && !course?.[game.needs] ? (game.needs === 'si' ? 'stroke index' : 'par') : null;
+  if (missing) return { game, list: [], missing };
   const slotOf = Object.fromEntries(bks.map((b) => [b.player_id, b.slot]));
   const groups = {};
   for (const b of bks) if (b.slot != null) (groups[b.slot] ||= { slot: b.slot, booked: 0, scores: [] }).booked++;
@@ -69,7 +70,7 @@ function teamStandings(ev, bks, scores, cards = {}) {
   const list = Object.values(groups).filter((g) => g.scores.length).map((g) => {
     const cards = g.scores.map((s) => s.holes);
     const ghost = game.players === 4 && has4 && g.booked === 3 && cards.length === 3;
-    return { ...g, ghost, ...teamScore(game, ghost ? [...cards, ghostCard(cards)] : cards, par) };
+    return { ...g, ghost, ...teamScore(game, ghost ? [...cards, ghostCard(cards)] : cards, course) };
   });
   list.sort((a, b) => b.total - a.total || a.slot - b.slot);
   return { game, list };
@@ -291,7 +292,7 @@ async function resultsView(ev, root) {
       final ? h('td', { class: 'num' }, r && (r.earnings || r.skins) ? [r.earnings ? r.earnings : '', r.skins ? ` (${r.skins} skin${r.skins > 1 ? 's' : ''})` : ''] : '') : null);
   });
   // Team game
-  const { game, list: teams, missingPar } = teamStandings(ev, bks, scores, cards);
+  const { game, list: teams, missing } = teamStandings(ev, bks, scores, cards);
   const teamName = (t) => `Group ${LETTERS[t.slot]} (${teeLabel(ev, t.slot)})`;
   const groupRows = teams.map((t, i) => h('tr', {}, h('td', { class: 'num' }, i + 1),
     h('td', {}, teamName(t), results.some((r) => r.team_win && slotOf[r.player_id] === t.slot) ? ' 🏆' : '',
@@ -308,7 +309,7 @@ async function resultsView(ev, root) {
       h('button', { class: 'ghost small', onclick: () => wrap.classList.toggle('present') }, 'Big screen')),
     h('table', {}, h('thead', {}, h('tr', {}, h('th', { class: 'num' }, '#'), h('th', {}, 'Player'), h('th', {}, 'Grp'), h('th', { class: 'num' }, 'Pts'),
       final ? h('th', { class: 'num' }, 'Handicap') : null, final ? h('th', { class: 'num' }, 'Winnings') : null)), h('tbody', {}, rows)),
-    missingPar && scores.length ? [h('h2', {}, `Team game: ${game.name}`), h('p', { class: 'flag' }, `Team scores need the par for each hole at ${ev.course}. The organiser can add it in the courses table.`)] : null,
+    missing && scores.length ? [h('h2', {}, `Team game: ${game.name}`), h('p', { class: 'flag' }, `Team scores need the ${missing} for each hole at ${ev.course}. The organiser can add it in the courses table.`)] : null,
     groupRows.length ? [h('h2', {}, `Team game: ${game.name}`), h('p', { class: 'muted', style: 'margin-top:0' }, game.rules, teams.some((t) => t.ghost) ? ' A 3-ball gets an imaginary 4th player whose score on each hole is the middle of the 3 scores.' : ''),
       h('table', {}, h('thead', {}, h('tr', {}, h('th', { class: 'num' }, '#'), h('th', {}, 'Group'), h('th', { class: 'num' }, 'Cards'), h('th', { class: 'num' }, 'Team score'))), h('tbody', {}, groupRows)),
       holeTable] : null);
@@ -947,7 +948,7 @@ async function adminEvent(id) {
     h('h2', {}, `Scores and results (${scores.length})`),
     ev.status === 'final' ? h('p', { class: 'flag' }, 'This event is final. Finalising again recalculates from the handicaps before this event.') : null,
     scores.length ? [
-      h('div', { class: 'row' }, h('span', {}, 'Team win:'), winSel, h('span', { class: standings.missingPar ? 'flag' : 'muted' }, standings.missingPar ? `${standings.game.name} needs the par for each hole at ${ev.course} (courses table)` : `scored by ${standings.game.name}`)),
+      h('div', { class: 'row' }, h('span', {}, 'Team win:'), winSel, h('span', { class: standings.missing ? 'flag' : 'muted' }, standings.missing ? `${standings.game.name} needs the ${standings.missing} for each hole at ${ev.course} (courses table)` : `scored by ${standings.game.name}`)),
       h('div', { class: 'scroll', style: 'overflow-x:auto' }, h('table', { style: 'margin-top:8px' },
         h('thead', {}, h('tr', {}, h('th', {}, 'Player'), h('th', { class: 'num' }, 'Pts'), h('th', { class: 'num' }, 'Handicap'), h('th', {}, 'Extra / override'), h('th', {}, 'Winnings'), h('th', {}, 'Skins'))),
         h('tbody', {}, lines.map((l) => l.row)))),
