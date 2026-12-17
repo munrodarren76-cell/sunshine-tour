@@ -1,7 +1,7 @@
 import { createClient } from 'https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2/+esm';
 import { SUPABASE_URL, SUPABASE_ANON_KEY } from './config.js';
 import { newHandicap, extraRule, formatHandicap } from './handicap.js';
-import { TEAM_GAMES, DEFAULT_GAME, teamGame, teamScore } from './teamgames.js';
+import { TEAM_GAMES, DEFAULT_GAME, teamGame, teamScore, ghostCard } from './teamgames.js';
 
 const db = createClient(SUPABASE_URL, SUPABASE_ANON_KEY);
 const app = document.getElementById('app');
@@ -61,7 +61,13 @@ function teamStandings(ev, bks, scores, cards = {}) {
   const groups = {};
   for (const b of bks) if (b.slot != null) (groups[b.slot] ||= { slot: b.slot, booked: 0, scores: [] }).booked++;
   for (const s of scores) { const g = slotOf[s.player_id]; if (g != null && groups[g]) groups[g].scores.push(s); }
-  const list = Object.values(groups).filter((g) => g.scores.length).map((g) => ({ ...g, ...teamScore(game, g.scores.map((s) => s.holes), par) }));
+  // A 3-ball plays with an imaginary 4th player when other groups are 4-balls.
+  const has4 = Object.values(groups).some((g) => g.booked >= 4);
+  const list = Object.values(groups).filter((g) => g.scores.length).map((g) => {
+    const cards = g.scores.map((s) => s.holes);
+    const ghost = game.players === 4 && has4 && g.booked === 3 && cards.length === 3;
+    return { ...g, ghost, ...teamScore(game, ghost ? [...cards, ghostCard(cards)] : cards, par) };
+  });
   list.sort((a, b) => b.total - a.total || a.slot - b.slot);
   return { game, list };
 }
@@ -288,7 +294,7 @@ async function resultsView(ev, root) {
     h('td', {}, teamName(t), results.some((r) => r.team_win && slotOf[r.player_id] === t.slot) ? ' 🏆' : '',
       h('div', { class: 'muted', style: 'font-size:.85rem' }, t.scores.map((s) => P[s.player_id]?.name).join(', '))),
     h('td', { class: 'num' }, t.scores.length < t.booked ? h('span', { class: 'flag' }, `${t.scores.length} of ${t.booked}`) : t.scores.length,
-      game.players && t.booked && t.booked !== game.players ? h('div', { class: 'muted', style: 'font-size:.8rem' }, `${t.booked}-ball`) : null),
+      t.ghost ? h('div', { class: 'muted', style: 'font-size:.8rem' }, '3-ball + median') : game.players && t.booked && t.booked !== game.players ? h('div', { class: 'muted', style: 'font-size:.8rem' }, `${t.booked}-ball`) : null),
     h('td', { class: 'num' }, h('strong', {}, t.total))));
   const holeTable = teams.length ? h('details', { style: 'margin-top:8px' }, h('summary', {}, 'Team scores hole by hole'),
     h('div', { class: 'scroll', style: 'overflow-x:auto' }, h('table', { class: 'cards' },
@@ -300,7 +306,7 @@ async function resultsView(ev, root) {
     h('table', {}, h('thead', {}, h('tr', {}, h('th', { class: 'num' }, '#'), h('th', {}, 'Player'), h('th', {}, 'Grp'), h('th', { class: 'num' }, 'Pts'),
       final ? h('th', { class: 'num' }, 'Handicap') : null, final ? h('th', { class: 'num' }, 'Winnings') : null)), h('tbody', {}, rows)),
     missingPar && scores.length ? [h('h2', {}, `Team game: ${game.name}`), h('p', { class: 'flag' }, `Team scores need the par for each hole at ${ev.course}. The organiser can add it in the courses table.`)] : null,
-    groupRows.length ? [h('h2', {}, `Team game: ${game.name}`), h('p', { class: 'muted', style: 'margin-top:0' }, game.rules),
+    groupRows.length ? [h('h2', {}, `Team game: ${game.name}`), h('p', { class: 'muted', style: 'margin-top:0' }, game.rules, teams.some((t) => t.ghost) ? ' A 3-ball gets an imaginary 4th player whose score on each hole is the middle of the 3 scores.' : ''),
       h('table', {}, h('thead', {}, h('tr', {}, h('th', { class: 'num' }, '#'), h('th', {}, 'Group'), h('th', { class: 'num' }, 'Cards'), h('th', { class: 'num' }, 'Team score'))), h('tbody', {}, groupRows)),
       holeTable] : null);
   fill(root, wrap);

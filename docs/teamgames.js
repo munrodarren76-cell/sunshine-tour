@@ -8,6 +8,8 @@
 //   hole  – takes the team's points on one hole (one number per player) and
 //           the hole's par, and returns the team's score for that hole
 //   needsPar – true if the game depends on each hole's par (from the courses table)
+//   players  – 4 if the game is meant for 4-balls. When the day has 4-balls and
+//              3-balls, each 3-ball gets an imaginary 4th player (see ghostCard)
 // The team's total is the hole scores added up.
 
 const sum = (xs) => xs.reduce((a, b) => a + b, 0);
@@ -39,6 +41,7 @@ export const TEAM_GAMES = [
   },
   {
     id: '543',
+    players: 4,
     name: '543',
     rules: 'Best score counts on the par 5s, best 2 scores added on the par 4s and best 3 scores added on the par 3s. The hole totals are added together.',
     needsPar: true,
@@ -46,12 +49,19 @@ export const TEAM_GAMES = [
   },
   {
     id: 'upbeat543',
+    players: 4,
     name: 'Upbeat 543',
     rules: 'Best 2 scores added on the par 5s, best 3 on the par 4s and all 4 on the par 3s. The hole totals are added together.',
     needsPar: true,
     hole: bestByPar({ 5: 2, 4: 3, 3: 4 }),
   },
 ];
+
+// The imaginary 4th player for a 3-ball: on each hole, the middle (median)
+// of the 3 players' points.
+export function ghostCard(cards) {
+  return Array.from({ length: 18 }, (_, i) => [...cards.map((c) => Number(c[i]) || 0)].sort((a, b) => a - b)[1]);
+}
 
 export const DEFAULT_GAME = 'total';
 
