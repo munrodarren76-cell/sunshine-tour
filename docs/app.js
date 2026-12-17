@@ -220,7 +220,10 @@ async function signupView(ev, root) {
     slots.push(h('div', { class: 'slot' }, h('h3', {}, h('span', {}, `${teeTime(ev, s)} off the ${teeName(ev, s)}`), h('span', { class: 'muted' }, `Group ${LETTERS[s]}`)), seats));
   }
   const anyTime = bks.filter((b) => b.slot == null);
-  fill(root, status, slots,
+  const game = teamGame(ev.team_game);
+  const gameCard = h('div', { class: 'card game' }, h('div', {}, '🏆 Team game this week: ', h('strong', {}, game.name)),
+    h('div', { class: 'muted', style: 'font-size:.9rem;margin-top:4px' }, game.rules));
+  fill(root, gameCard, status, slots,
     h('div', { class: 'slot' }, h('h3', {}, 'Any time (organiser will place)'),
       anyTime.length ? anyTime.map((b) => h('div', { class: 'seat' + (b.player_id === me.id ? ' me' : '') }, P[b.player_id]?.name)) : h('div', { class: 'muted' }, 'Nobody yet')),
     h('p', { class: 'muted' }, `${bks.length} booked`));
@@ -846,7 +849,7 @@ async function adminEvent(id) {
       toast('Start list picture downloaded – attach it in WhatsApp');
     } catch (e) { fail(e); }
   }
-  const shareSignup = () => sendText(`Sunshine 🌞 Tour sign-up for ${ev.title ? ev.title + ', ' : ''}${fmtDate(ev.event_date)} at ${ev.course}. Pick your tee time here:\n${signupLink}`, 'Sign-up link');
+  const shareSignup = () => sendText(`Sunshine 🌞 Tour sign-up for ${ev.title ? ev.title + ', ' : ''}${fmtDate(ev.event_date)} at ${ev.course}. Team game: ${teamGame(ev.team_game).name}. Pick your tee time here:\n${signupLink}`, 'Sign-up link');
 
   // --- bookings: move, add, remove
   const slotOptions = (cur) => [h('option', { value: '', selected: cur == null }, 'Any time'),
