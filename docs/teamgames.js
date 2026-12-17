@@ -72,6 +72,13 @@ export const TEAM_GAMES = [
     players: 4,
     hole: bestByHole([2, 3, 4]),
   },
+  {
+    id: 'irishrumble',
+    name: 'Irish Rumble',
+    rules: 'Best score counts on holes 1 to 6, best 2 scores added on holes 7 to 12 and best 3 added on holes 13 to 18. The hole totals are added together.',
+    players: 4,
+    hole: (pts, par, hole) => sum(best(pts, hole <= 6 ? 1 : hole <= 12 ? 2 : 3)),
+  },
 ];
 
 // The imaginary 4th player for a 3-ball: on each hole, the middle (median)
