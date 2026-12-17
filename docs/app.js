@@ -297,7 +297,7 @@ async function partnersPage() {
       done.length ? h('table', {}, h('tbody', {}, done.map(([o, n]) => h('tr', {}, h('td', {}, o.name), h('td', { class: 'num' }, `${n}×`))))) : h('p', { class: 'muted' }, 'No rounds yet this season.'));
   }
   function pick() { fill(root, namePicker(plist, view)); }
-  show(h('h1', {}, `Playing partners ${season - 1}/${String(season).slice(2)}`), h('p', { class: 'muted' }, 'Worked out from the tee-time groups of each event this season.'), root);
+  show(h('h1', {}, `Playing partners ${season}`), h('p', { class: 'muted' }, 'Worked out from the tee-time groups of each event this season.'), root);
   const who = me.id && plist.find((p) => p.id === me.id);
   who ? view(who) : pick();
 }
@@ -326,7 +326,7 @@ async function courseCards() {
 const avgOf = (xs) => (xs.length ? xs.reduce((a, b) => a + b, 0) / xs.length : null);
 const money = (n) => '£' + Number(n || 0).toFixed(2);
 const shortDate = (d) => new Date(d + 'T12:00:00').toLocaleDateString('en-GB', { day: '2-digit', month: '2-digit', year: '2-digit' });
-const seasonLabel = (y) => `${y - 1}/${String(y).slice(2)} season`;
+const seasonLabel = (y) => `${y} season`;
 const playerLink = (name) => h('a', { href: '#/stats/' + encodeURIComponent(name) }, name);
 
 // A "which rounds" picker shared by the chart pages: a season, the last 12 months, all time, a start date or one day.
