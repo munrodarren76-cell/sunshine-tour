@@ -5,13 +5,16 @@
 //   id    – short code saved on the event (never change it once used)
 //   name  – what the organiser and players see
 //   rules – one or two plain sentences shown on the results page
-//   hole  – takes the team's points on one hole (one number per player)
-//           and returns the team's score for that hole
+//   hole  – takes the team's points on one hole (one number per player) and
+//           the hole's par, and returns the team's score for that hole
+//   needsPar – true if the game depends on each hole's par (from the courses table)
 // The team's total is the hole scores added up.
 
 const sum = (xs) => xs.reduce((a, b) => a + b, 0);
 const product = (xs) => xs.reduce((a, b) => a * b, 1);
 const best = (xs, n) => [...xs].sort((a, b) => b - a).slice(0, n);
+// Add up the best N scores, where N depends on the hole's par: { 5: 1, 4: 2, 3: 3 }.
+const bestByPar = (counts) => (pts, par) => sum(best(pts, counts[par] ?? counts[4]));
 
 export const TEAM_GAMES = [
   {
@@ -34,6 +37,20 @@ export const TEAM_GAMES = [
     players: 4,
     hole: (pts) => product(pts),
   },
+  {
+    id: '543',
+    name: '543',
+    rules: 'Best score counts on the par 5s, best 2 scores added on the par 4s and best 3 scores added on the par 3s. The hole totals are added together.',
+    needsPar: true,
+    hole: bestByPar({ 5: 1, 4: 2, 3: 3 }),
+  },
+  {
+    id: 'upbeat543',
+    name: 'Upbeat 543',
+    rules: 'Best 2 scores added on the par 5s, best 3 on the par 4s and all 4 on the par 3s. The hole totals are added together.',
+    needsPar: true,
+    hole: bestByPar({ 5: 2, 4: 3, 3: 4 }),
+  },
 ];
 
 export const DEFAULT_GAME = 'total';
@@ -43,9 +60,10 @@ export function teamGame(id) {
 }
 
 // cards: one array of 18 hole points per player in the team.
+// par: the course's 18 pars (needed when game.needsPar).
 // Returns the team's score on each hole and the total.
-export function teamScore(game, cards) {
+export function teamScore(game, cards, par = null) {
   if (!cards.length) return { holes: Array(18).fill(0), total: 0 };
-  const holes = Array.from({ length: 18 }, (_, i) => game.hole(cards.map((c) => Number(c[i]) || 0)));
+  const holes = Array.from({ length: 18 }, (_, i) => game.hole(cards.map((c) => Number(c[i]) || 0), par ? Number(par[i]) : null));
   return { holes, total: sum(holes) };
 }

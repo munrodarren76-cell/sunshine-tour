@@ -52,13 +52,16 @@ function seasonRange(season) { return [`${season - 1}-11-01`, `${season}-10-31`]
 const today = () => new Date().toISOString().slice(0, 10);
 
 // Team game standings for an event: one entry per tee-time group, best first.
-function teamStandings(ev, bks, scores) {
+// cards: the courses table by code (for each hole's par).
+function teamStandings(ev, bks, scores, cards = {}) {
   const game = teamGame(ev.team_game);
+  const par = cards[ev.course]?.par || null;
+  if (game.needsPar && !par) return { game, list: [], missingPar: true };
   const slotOf = Object.fromEntries(bks.map((b) => [b.player_id, b.slot]));
   const groups = {};
   for (const b of bks) if (b.slot != null) (groups[b.slot] ||= { slot: b.slot, booked: 0, scores: [] }).booked++;
   for (const s of scores) { const g = slotOf[s.player_id]; if (g != null && groups[g]) groups[g].scores.push(s); }
-  const list = Object.values(groups).filter((g) => g.scores.length).map((g) => ({ ...g, ...teamScore(game, g.scores.map((s) => s.holes)) }));
+  const list = Object.values(groups).filter((g) => g.scores.length).map((g) => ({ ...g, ...teamScore(game, g.scores.map((s) => s.holes), par) }));
   list.sort((a, b) => b.total - a.total || a.slot - b.slot);
   return { game, list };
 }
@@ -261,9 +264,9 @@ async function scoreView(ev, root, playerId = null) {
 }
 
 async function resultsView(ev, root) {
-  const [plist, bks, scores, results] = await Promise.all([
+  const [plist, bks, scores, results, cards] = await Promise.all([
     players(), q(db.from('bookings').select('*').eq('event_id', ev.id)), q(db.from('scores').select('*').eq('event_id', ev.id)),
-    q(db.from('results').select('*').eq('event_id', ev.id)),
+    q(db.from('results').select('*').eq('event_id', ev.id)), courseCards().catch(() => ({})),
   ]);
   const P = byId(plist); const R = Object.fromEntries(results.map((r) => [r.player_id, r]));
   const slotOf = Object.fromEntries(bks.map((b) => [b.player_id, b.slot]));
@@ -279,7 +282,7 @@ async function resultsView(ev, root) {
       final ? h('td', { class: 'num' }, r && (r.earnings || r.skins) ? [r.earnings ? r.earnings : '', r.skins ? ` (${r.skins} skin${r.skins > 1 ? 's' : ''})` : ''] : '') : null);
   });
   // Team game
-  const { game, list: teams } = teamStandings(ev, bks, scores);
+  const { game, list: teams, missingPar } = teamStandings(ev, bks, scores, cards);
   const teamName = (t) => `Group ${LETTERS[t.slot]} (${teeLabel(ev, t.slot)})`;
   const groupRows = teams.map((t, i) => h('tr', {}, h('td', { class: 'num' }, i + 1),
     h('td', {}, teamName(t), results.some((r) => r.team_win && slotOf[r.player_id] === t.slot) ? ' 🏆' : '',
@@ -296,6 +299,7 @@ async function resultsView(ev, root) {
       h('button', { class: 'ghost small', onclick: () => wrap.classList.toggle('present') }, 'Big screen')),
     h('table', {}, h('thead', {}, h('tr', {}, h('th', { class: 'num' }, '#'), h('th', {}, 'Player'), h('th', {}, 'Grp'), h('th', { class: 'num' }, 'Pts'),
       final ? h('th', { class: 'num' }, 'Handicap') : null, final ? h('th', { class: 'num' }, 'Winnings') : null)), h('tbody', {}, rows)),
+    missingPar && scores.length ? [h('h2', {}, `Team game: ${game.name}`), h('p', { class: 'flag' }, `Team scores need the par for each hole at ${ev.course}. The organiser can add it in the courses table.`)] : null,
     groupRows.length ? [h('h2', {}, `Team game: ${game.name}`), h('p', { class: 'muted', style: 'margin-top:0' }, game.rules),
       h('table', {}, h('thead', {}, h('tr', {}, h('th', { class: 'num' }, '#'), h('th', {}, 'Group'), h('th', { class: 'num' }, 'Cards'), h('th', { class: 'num' }, 'Team score'))), h('tbody', {}, groupRows)),
       holeTable] : null);
@@ -729,9 +733,10 @@ function loginView() {
 async function adminEvent(id) {
   const [ev] = await q(db.from('events').select('*').eq('id', id));
   if (!ev) return show(h('p', {}, 'Event not found.'));
-  const [plist, bks, scores, results, allScores] = await Promise.all([
+  const [plist, bks, scores, results, allScores, cards] = await Promise.all([
     players(true), q(db.from('bookings').select('*').eq('event_id', id)), q(db.from('scores').select('*').eq('event_id', id)),
     q(db.from('results').select('*').eq('event_id', id)), q(db.from('scores').select('player_id,total,events(event_date)').lte('events.event_date', ev.event_date)),
+    courseCards().catch(() => ({})),
   ]);
   const P = byId(plist); const R = Object.fromEntries(results.map((r) => [r.player_id, r]));
   const slotOf = Object.fromEntries(bks.map((b) => [b.player_id, b.slot]));
@@ -856,7 +861,7 @@ async function adminEvent(id) {
   const recentTotals = (pid) => allScores.filter((s) => s.player_id === pid && s.events)
     .sort((a, b) => b.events.event_date.localeCompare(a.events.event_date)).map((s) => s.total);
   // The team game leader is picked by default, unless the top score is shared.
-  const standings = teamStandings(ev, bks, scores);
+  const standings = teamStandings(ev, bks, scores, cards);
   const [first, second] = standings.list;
   const leader = first && (!second || second.total < first.total) ? first.slot : null;
   const winSel = h('select', {}, h('option', { value: '' }, 'Winning group…'),
@@ -933,7 +938,7 @@ async function adminEvent(id) {
     h('h2', {}, `Scores and results (${scores.length})`),
     ev.status === 'final' ? h('p', { class: 'flag' }, 'This event is final. Finalising again recalculates from the handicaps before this event.') : null,
     scores.length ? [
-      h('div', { class: 'row' }, h('span', {}, 'Team win:'), winSel, h('span', { class: 'muted' }, `scored by ${standings.game.name}`)),
+      h('div', { class: 'row' }, h('span', {}, 'Team win:'), winSel, h('span', { class: standings.missingPar ? 'flag' : 'muted' }, standings.missingPar ? `${standings.game.name} needs the par for each hole at ${ev.course} (courses table)` : `scored by ${standings.game.name}`)),
       h('div', { class: 'scroll', style: 'overflow-x:auto' }, h('table', { style: 'margin-top:8px' },
         h('thead', {}, h('tr', {}, h('th', {}, 'Player'), h('th', { class: 'num' }, 'Pts'), h('th', { class: 'num' }, 'Handicap'), h('th', {}, 'Extra / override'), h('th', {}, 'Winnings'), h('th', {}, 'Skins'))),
         h('tbody', {}, lines.map((l) => l.row)))),
