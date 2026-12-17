@@ -1,6 +1,7 @@
 import { createClient } from 'https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2/+esm';
 import { SUPABASE_URL, SUPABASE_ANON_KEY } from './config.js';
 import { newHandicap, extraRule, formatHandicap } from './handicap.js';
+import { TEAM_GAMES, DEFAULT_GAME, teamGame, teamScore, ghostCard } from './teamgames.js';
 
 const db = createClient(SUPABASE_URL, SUPABASE_ANON_KEY);
 const app = document.getElementById('app');
@@ -52,6 +53,28 @@ const SEASON_END = '11-10';
 function seasonOf(d) { const y = Number(d.slice(0, 4)); return d.slice(5) > SEASON_END ? y + 1 : y; }
 function seasonRange(season) { return [`${season - 1}-11-11`, `${season}-${SEASON_END}`]; }
 const today = () => new Date().toISOString().slice(0, 10);
+
+// Team game standings for an event: one entry per tee-time group, best first.
+// cards: the courses table by code (for each hole's par).
+function teamStandings(ev, bks, scores, cards = {}) {
+  const game = teamGame(ev.team_game);
+  const par = cards[ev.course]?.par || null;
+  if (game.needsPar && !par) return { game, list: [], missingPar: true };
+  const slotOf = Object.fromEntries(bks.map((b) => [b.player_id, b.slot]));
+  const groups = {};
+  for (const b of bks) if (b.slot != null) (groups[b.slot] ||= { slot: b.slot, booked: 0, scores: [] }).booked++;
+  for (const s of scores) { const g = slotOf[s.player_id]; if (g != null && groups[g]) groups[g].scores.push(s); }
+  // A 3-ball plays with an imaginary 4th player when other groups are 4-balls.
+  const has4 = Object.values(groups).some((g) => g.booked >= 4);
+  const list = Object.values(groups).filter((g) => g.scores.length).map((g) => {
+    const cards = g.scores.map((s) => s.holes);
+    const ghost = game.players === 4 && has4 && g.booked === 3 && cards.length === 3;
+    return { ...g, ghost, ...teamScore(game, ghost ? [...cards, ghostCard(cards)] : cards, par) };
+  });
+  list.sort((a, b) => b.total - a.total || a.slot - b.slot);
+  return { game, list };
+}
+const gameSelect = (cur) => h('select', {}, TEAM_GAMES.map((g) => h('option', { value: g.id, selected: (cur || DEFAULT_GAME) === g.id }, g.name)));
 
 // The player using this phone, remembered between visits.
 const me = {
@@ -250,9 +273,9 @@ async function scoreView(ev, root, playerId = null) {
 }
 
 async function resultsView(ev, root) {
-  const [plist, bks, scores, results] = await Promise.all([
+  const [plist, bks, scores, results, cards] = await Promise.all([
     players(), q(db.from('bookings').select('*').eq('event_id', ev.id)), q(db.from('scores').select('*').eq('event_id', ev.id)),
-    q(db.from('results').select('*').eq('event_id', ev.id)),
+    q(db.from('results').select('*').eq('event_id', ev.id)), courseCards().catch(() => ({})),
   ]);
   const P = byId(plist); const R = Object.fromEntries(results.map((r) => [r.player_id, r]));
   const slotOf = Object.fromEntries(bks.map((b) => [b.player_id, b.slot]));
@@ -267,17 +290,28 @@ async function resultsView(ev, root) {
       final ? h('td', { class: 'num' }, r ? `${formatHandicap(r.prev_hcap)} → ${formatHandicap(r.new_hcap)}` : '') : null,
       final ? h('td', { class: 'num' }, r && (r.earnings || r.skins) ? [r.earnings ? r.earnings : '', r.skins ? ` (${r.skins} skin${r.skins > 1 ? 's' : ''})` : ''] : '') : null);
   });
-  // Group totals
-  const groups = {};
-  for (const s of scores) { const g = slotOf[s.player_id]; if (g == null) continue; (groups[g] ||= []).push(s.total); }
-  const groupRows = Object.entries(groups).sort((a, b) => b[1].reduce((x, y) => x + y, 0) - a[1].reduce((x, y) => x + y, 0))
-    .map(([g, t]) => h('tr', {}, h('td', {}, `Group ${LETTERS[g]} (${teeLabel(ev, Number(g))})`), h('td', { class: 'num' }, t.length), h('td', { class: 'num' }, t.reduce((a, b) => a + b, 0))));
+  // Team game
+  const { game, list: teams, missingPar } = teamStandings(ev, bks, scores, cards);
+  const teamName = (t) => `Group ${LETTERS[t.slot]} (${teeLabel(ev, t.slot)})`;
+  const groupRows = teams.map((t, i) => h('tr', {}, h('td', { class: 'num' }, i + 1),
+    h('td', {}, teamName(t), results.some((r) => r.team_win && slotOf[r.player_id] === t.slot) ? ' 🏆' : '',
+      h('div', { class: 'muted', style: 'font-size:.85rem' }, t.scores.map((s) => P[s.player_id]?.name).join(', '))),
+    h('td', { class: 'num' }, t.scores.length < t.booked ? h('span', { class: 'flag' }, `${t.scores.length} of ${t.booked}`) : t.scores.length,
+      t.ghost ? h('div', { class: 'muted', style: 'font-size:.8rem' }, '3-ball + median') : game.players && t.booked && t.booked !== game.players ? h('div', { class: 'muted', style: 'font-size:.8rem' }, `${t.booked}-ball`) : null),
+    h('td', { class: 'num' }, h('strong', {}, t.total))));
+  const holeTable = teams.length ? h('details', { style: 'margin-top:8px' }, h('summary', {}, 'Team scores hole by hole'),
+    h('div', { class: 'scroll', style: 'overflow-x:auto' }, h('table', { class: 'cards' },
+      h('thead', {}, h('tr', {}, h('th', {}, 'Group'), Array.from({ length: 18 }, (_, i) => h('th', { class: 'num' }, i + 1)), h('th', { class: 'num' }, 'Total'))),
+      h('tbody', {}, teams.map((t) => h('tr', {}, h('td', {}, LETTERS[t.slot]), t.holes.map((x) => h('td', { class: 'num' }, x)), h('td', { class: 'num' }, h('strong', {}, t.total)))))))) : null;
   const wrap = h('div', {},
     h('div', { class: 'row spread' }, h('p', { class: 'muted', style: 'margin:0' }, `${scores.length} of ${bks.length} scores in${final ? ' · final' : ''}`),
       h('button', { class: 'ghost small', onclick: () => wrap.classList.toggle('present') }, 'Big screen')),
     h('table', {}, h('thead', {}, h('tr', {}, h('th', { class: 'num' }, '#'), h('th', {}, 'Player'), h('th', {}, 'Grp'), h('th', { class: 'num' }, 'Pts'),
       final ? h('th', { class: 'num' }, 'Handicap') : null, final ? h('th', { class: 'num' }, 'Winnings') : null)), h('tbody', {}, rows)),
-    groupRows.length ? [h('h2', {}, 'Groups'), h('table', {}, h('thead', {}, h('tr', {}, h('th', {}, 'Group'), h('th', { class: 'num' }, 'Players'), h('th', { class: 'num' }, 'Total pts'))), h('tbody', {}, groupRows))] : null);
+    missingPar && scores.length ? [h('h2', {}, `Team game: ${game.name}`), h('p', { class: 'flag' }, `Team scores need the par for each hole at ${ev.course}. The organiser can add it in the courses table.`)] : null,
+    groupRows.length ? [h('h2', {}, `Team game: ${game.name}`), h('p', { class: 'muted', style: 'margin-top:0' }, game.rules, teams.some((t) => t.ghost) ? ' A 3-ball gets an imaginary 4th player whose score on each hole is the middle of the 3 scores.' : ''),
+      h('table', {}, h('thead', {}, h('tr', {}, h('th', { class: 'num' }, '#'), h('th', {}, 'Group'), h('th', { class: 'num' }, 'Cards'), h('th', { class: 'num' }, 'Team score'))), h('tbody', {}, groupRows)),
+      holeTable] : null);
   fill(root, wrap);
 }
 
@@ -634,12 +668,13 @@ async function adminPage(sub, id) {
     tee: h('input', { type: 'time', value: '09:30' }), interval: h('input', { type: 'number', value: 8, min: 5, max: 15 }),
     groups: h('input', { type: 'number', value: 6, min: 0, max: 26 }),
     tee10: h('input', { type: 'time', value: '09:30' }), groups10: h('input', { type: 'number', value: 0, min: 0, max: 26 }), notes: h('input', { placeholder: 'Optional message for players' }),
+    game: gameSelect(DEFAULT_GAME),
   };
   async function create() {
     try {
       const [row] = await q(db.from('events').insert({ event_date: f.date.value, course: f.course.value.trim() || 'WWGC', title: f.title.value.trim() || null,
         first_tee: f.tee.value, interval_min: Number(f.interval.value), groups: Number(f.groups.value),
-        first_tee_10: f.tee10.value || null, groups_10: Number(f.groups10.value || 0), notes: f.notes.value.trim() || null }).select());
+        first_tee_10: f.tee10.value || null, groups_10: Number(f.groups10.value || 0), notes: f.notes.value.trim() || null, team_game: f.game.value }).select());
       toast('Event created'); location.hash = `#/admin/e/${row.id}`;
     } catch (e) { fail(e); }
   }
@@ -651,6 +686,7 @@ async function adminPage(sub, id) {
       h('div', { class: 'row' }, h('div', {}, h('label', {}, 'Date'), f.date), h('div', {}, h('label', {}, 'Course'), f.course), h('div', {}, h('label', {}, 'Title'), f.title)),
       h('div', { class: 'row' }, h('div', {}, h('label', {}, '1st tee: first time'), f.tee), h('div', {}, h('label', {}, '1st tee: tee times'), f.groups), h('div', {}, h('label', {}, 'Minutes apart'), f.interval)),
       h('div', { class: 'row' }, h('div', {}, h('label', {}, '10th tee: first time'), f.tee10), h('div', {}, h('label', {}, '10th tee: tee times (0 = not used)'), f.groups10)),
+      h('label', {}, 'Team game'), f.game,
       h('label', {}, 'Notes'), f.notes, h('div', { style: 'margin-top:10px' }, h('button', { onclick: create }, 'Create event'))),
     h('div', { class: 'card' }, h('h2', { style: 'margin-top:0' }, 'Copy for Google Sheets'),
       h('p', { class: 'muted', style: 'margin-top:0' }, 'Downloads a file of every score (same columns as the old results sheet) or every player\'s handicap. In Google Sheets use File, Import, Upload.'),
@@ -706,9 +742,10 @@ function loginView() {
 async function adminEvent(id) {
   const [ev] = await q(db.from('events').select('*').eq('id', id));
   if (!ev) return show(h('p', {}, 'Event not found.'));
-  const [plist, bks, scores, results, allScores] = await Promise.all([
+  const [plist, bks, scores, results, allScores, cards] = await Promise.all([
     players(true), q(db.from('bookings').select('*').eq('event_id', id)), q(db.from('scores').select('*').eq('event_id', id)),
     q(db.from('results').select('*').eq('event_id', id)), q(db.from('scores').select('player_id,total,events(event_date)').lte('events.event_date', ev.event_date)),
+    courseCards().catch(() => ({})),
   ]);
   const P = byId(plist); const R = Object.fromEntries(results.map((r) => [r.player_id, r]));
   const slotOf = Object.fromEntries(bks.map((b) => [b.player_id, b.slot]));
@@ -718,6 +755,12 @@ async function adminEvent(id) {
   statusSel.addEventListener('change', async () => {
     if (statusSel.value === 'final') { statusSel.value = ev.status; return toast('Use "Finalise" at the bottom to make results final'); }
     try { await q(db.from('events').update({ status: statusSel.value }).eq('id', id)); toast('Status updated'); route(); } catch (e) { fail(e); }
+  });
+
+  // --- team game
+  const gameSel = gameSelect(ev.team_game);
+  gameSel.addEventListener('change', async () => {
+    try { await q(db.from('events').update({ team_game: gameSel.value }).eq('id', id)); toast(`Team game: ${teamGame(gameSel.value).name}`); route(); } catch (e) { fail(e); gameSel.value = ev.team_game || DEFAULT_GAME; }
   });
 
   // --- start list
@@ -826,8 +869,16 @@ async function adminEvent(id) {
   // --- results and handicaps
   const recentTotals = (pid) => allScores.filter((s) => s.player_id === pid && s.events)
     .sort((a, b) => b.events.event_date.localeCompare(a.events.event_date)).map((s) => s.total);
+  // The team game leader is picked by default, unless the top score is shared.
+  const standings = teamStandings(ev, bks, scores, cards);
+  const [first, second] = standings.list;
+  const leader = first && (!second || second.total < first.total) ? first.slot : null;
   const winSel = h('select', {}, h('option', { value: '' }, 'Winning group…'),
-    [...new Set(bks.filter((b) => b.slot != null).map((b) => b.slot))].sort((a, b) => a - b).map((s) => h('option', { value: s, selected: results.some((r) => r.team_win && slotOf[r.player_id] === s) }, `Group ${LETTERS[s]} (${teeLabel(ev, s)})`)));
+    [...new Set(bks.filter((b) => b.slot != null).map((b) => b.slot))].sort((a, b) => a - b).map((s) => {
+      const t = standings.list.find((x) => x.slot === s);
+      return h('option', { value: s, selected: results.some((r) => r.team_win) ? results.some((r) => r.team_win && slotOf[r.player_id] === s) : leader === s },
+        `Group ${LETTERS[s]} (${teeLabel(ev, s)})${t ? ` – ${t.total}` : ''}`);
+    }));
   const lines = [...scores].sort((a, b) => b.total - a.total).map((s) => {
     const p = P[s.player_id]; const r = R[s.player_id];
     const prev = r?.prev_hcap != null ? Number(r.prev_hcap) : Number(p.handicap);
@@ -889,13 +940,14 @@ async function adminEvent(id) {
     h('h1', {}, ev.title || ev.course), h('div', { class: 'muted' }, `${fmtDate(ev.event_date)} · ${ev.course} · 1st tee from ${ev.first_tee}${ev.groups_10 ? `, 10th tee from ${ev.first_tee_10 || ev.first_tee}` : ''}, every ${ev.interval_min} min`),
     h('div', { class: 'row', style: 'margin:10px 0' }, statusSel, h('button', { onclick: shareSignup }, 'Share sign-up link'), h('button', { class: 'ghost', onclick: share }, 'Share start list'),
       h('a', { class: 'btn ghost', href: `#/e/${id}` }, 'Players\' view')),
+    h('div', { class: 'row' }, h('span', {}, 'Team game:'), gameSel),
     h('h2', {}, `Bookings (${bks.length})`),
     h('div', { class: 'row' }, addSel, addSlot, h('button', { class: 'small', onclick: addBooking }, 'Add')),
     h('table', { style: 'margin-top:8px' }, h('tbody', {}, bookingRows)),
     h('h2', {}, `Scores and results (${scores.length})`),
     ev.status === 'final' ? h('p', { class: 'flag' }, 'This event is final. Finalising again recalculates from the handicaps before this event.') : null,
     scores.length ? [
-      h('div', { class: 'row' }, h('span', {}, 'Team win:'), winSel),
+      h('div', { class: 'row' }, h('span', {}, 'Team win:'), winSel, h('span', { class: standings.missingPar ? 'flag' : 'muted' }, standings.missingPar ? `${standings.game.name} needs the par for each hole at ${ev.course} (courses table)` : `scored by ${standings.game.name}`)),
       h('div', { class: 'scroll', style: 'overflow-x:auto' }, h('table', { style: 'margin-top:8px' },
         h('thead', {}, h('tr', {}, h('th', {}, 'Player'), h('th', { class: 'num' }, 'Pts'), h('th', { class: 'num' }, 'Handicap'), h('th', {}, 'Extra / override'), h('th', {}, 'Winnings'), h('th', {}, 'Skins'))),
         h('tbody', {}, lines.map((l) => l.row)))),

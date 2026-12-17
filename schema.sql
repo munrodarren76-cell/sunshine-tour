@@ -123,6 +123,8 @@ create trigger score_total before insert or update on scores for each row execut
 
 alter table events add column if not exists groups_10 int not null default 0;
 alter table events add column if not exists first_tee_10 text;
+-- Weekly team game (see docs/teamgames.js for the list).
+alter table events add column if not exists team_game text not null default 'total';
 
 -- Newer Supabase projects don't grant table access by default. Row level security
 -- below still decides what each person can actually do.
