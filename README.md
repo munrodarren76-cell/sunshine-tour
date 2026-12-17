@@ -13,7 +13,7 @@ Handicap rules live in `docs/handicap.js` and match the 2026 workbook.
 
 Each event has a team game, picked on the organiser's event page (or when creating the event). Teams are the tee-time groups, and the results page works out each group's team score from the hole-by-hole Stableford points. The leading group is picked as the team winner by default when finalising.
 
-Games so far: Total points, 3x Multiplier, 4x Multiplier, 543, Upbeat 543, Cha Cha Cha, Upbeat Cha Cha Cha, Irish Rumble, Sumstroke and 2 to Count. 543 and Upbeat 543 use the par of each hole, and Sumstroke the stroke index, from the `courses` table (set up by `history.sql`). The rules live in `docs/teamgames.js`, one entry per game, so a new game is one short entry there.
+Games so far: Total points, 3x Multiplier, 4x Multiplier, 543, Upbeat 543, Cha Cha Cha, Upbeat Cha Cha Cha, Irish Rumble, Sumstroke, 2 to Count and Less is More. 543 and Upbeat 543 use the par of each hole, and Sumstroke the stroke index, from the `courses` table (set up by `history.sql`). The rules live in `docs/teamgames.js`, one entry per game, so a new game is one short entry there.
 
 To switch this on in an existing database, run this once in Supabase > SQL Editor:
 

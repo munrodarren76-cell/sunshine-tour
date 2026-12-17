@@ -17,6 +17,7 @@
 const sum = (xs) => xs.reduce((a, b) => a + b, 0);
 const product = (xs) => xs.reduce((a, b) => a * b, 1);
 const best = (xs, n) => [...xs].sort((a, b) => b - a).slice(0, n);
+const worst = (xs, n) => [...xs].sort((a, b) => a - b).slice(0, n);
 // Add up the best N scores, where N depends on the hole's par: { 5: 1, 4: 2, 3: 3 }.
 const bestByPar = (counts) => (pts, { par }) => sum(best(pts, counts[par] ?? counts[4]));
 // Add up the best N scores, where N follows a pattern repeating every 3 holes.
@@ -93,6 +94,12 @@ export const TEAM_GAMES = [
     rules: 'The best 2 scores in the team are added together on each hole. The hole totals are added together.',
     players: 4,
     hole: (pts) => sum(best(pts, 2)),
+  },  {
+    id: 'lessismore',
+    name: 'Less is More',
+    rules: 'The lowest 2 scores in the team are added together on each hole. The hole totals are added together.',
+    players: 4,
+    hole: (pts) => sum(worst(pts, 2)),
   },
 ];
 
