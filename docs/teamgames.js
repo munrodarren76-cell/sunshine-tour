@@ -100,6 +100,12 @@ export const TEAM_GAMES = [
     rules: 'The lowest 2 scores in the team are added together on each hole. The hole totals are added together.',
     players: 4,
     hole: (pts) => sum(worst(pts, 2)),
+  },  {
+    id: 'dustybin',
+    name: 'Dusty Bin',
+    rules: 'Cha Cha Cha in reverse: best 3 scores added on hole 1, best 2 on hole 2 and best score counts on hole 3. The pattern repeats every 3 holes, and the hole totals are added together.',
+    players: 4,
+    hole: bestByHole([3, 2, 1]),
   },
 ];
 
