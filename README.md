@@ -19,6 +19,8 @@ To load the history (once):
 2. Follow the steps at the top of `google-sheets/HistoryExport.gs`. It reads Sunshine Tour (Charts) 2026 without changing it and saves `sunshine_history_rounds.csv` to Google Drive.
 3. In Supabase > Table Editor > history_rounds, choose Insert > Import data from CSV and pick that file.
 
+Rounds from 2013 to 2018 come from the old Traditional Excel spreadsheets: run `google-sheets/HistoryExportEarly.gs` the same way (it needs the Drive API service added) and import `sunshine_early_rounds.csv` into `history_rounds` too.
+
 Rounds before 3 September 2020 have totals only. Rounds from then on have points for each hole.
 
 ## Putting the app on the Google Site
