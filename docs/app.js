@@ -46,8 +46,11 @@ function teeTime(ev, slot) {
 function fmtDate(d) {
   return new Date(d + 'T12:00:00').toLocaleDateString('en-GB', { weekday: 'short', day: 'numeric', month: 'short', year: 'numeric' });
 }
-function seasonOf(d) { const x = new Date(d + 'T12:00:00'); return x.getMonth() >= 10 ? x.getFullYear() + 1 : x.getFullYear(); }
-function seasonRange(season) { return [`${season - 1}-11-01`, `${season}-10-31`]; }
+// A season runs from 1 December to 10 November and is named after the year it ends in.
+// Anything played in the gap (11 to 30 November) counts towards the season about to start.
+const SEASON_END = '11-10';
+function seasonOf(d) { const y = Number(d.slice(0, 4)); return d.slice(5) > SEASON_END ? y + 1 : y; }
+function seasonRange(season) { return [`${season - 1}-11-11`, `${season}-${SEASON_END}`]; }
 const today = () => new Date().toISOString().slice(0, 10);
 
 // The player using this phone, remembered between visits.
@@ -297,7 +300,7 @@ async function partnersPage() {
       done.length ? h('table', {}, h('tbody', {}, done.map(([o, n]) => h('tr', {}, h('td', {}, o.name), h('td', { class: 'num' }, `${n}×`))))) : h('p', { class: 'muted' }, 'No rounds yet this season.'));
   }
   function pick() { fill(root, namePicker(plist, view)); }
-  show(h('h1', {}, `Playing partners ${season - 1}/${String(season).slice(2)}`), h('p', { class: 'muted' }, 'Worked out from the tee-time groups of each event this season.'), root);
+  show(h('h1', {}, `Playing partners ${season}`), h('p', { class: 'muted' }, 'Worked out from the tee-time groups of each event this season.'), root);
   const who = me.id && plist.find((p) => p.id === me.id);
   who ? view(who) : pick();
 }
@@ -326,7 +329,7 @@ async function courseCards() {
 const avgOf = (xs) => (xs.length ? xs.reduce((a, b) => a + b, 0) / xs.length : null);
 const money = (n) => '£' + Number(n || 0).toFixed(2);
 const shortDate = (d) => new Date(d + 'T12:00:00').toLocaleDateString('en-GB', { day: '2-digit', month: '2-digit', year: '2-digit' });
-const seasonLabel = (y) => `${y - 1}/${String(y).slice(2)} season`;
+const seasonLabel = (y) => `${y} season`;
 const playerLink = (name) => h('a', { href: '#/stats/' + encodeURIComponent(name) }, name);
 
 // A "which rounds" picker shared by the chart pages: a season, the last 12 months, all time, a start date or one day.
