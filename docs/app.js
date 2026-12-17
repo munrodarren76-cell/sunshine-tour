@@ -148,14 +148,17 @@ async function homePage() {
 async function eventPage(id, tab = 'signup', playerId = null) {
   const ev = (await q(db.from('events').select('*').eq('id', id)))[0];
   if (!ev) return show(h('p', {}, 'Event not found.'));
+  const tabList = [['signup', 'Sign up'], ['score', 'Enter score'], ['results', 'Results']];
+  if (DIVISION_DATES.includes(ev.event_date)) tabList.push(['divisions', 'Divisions']);
   const tabs = h('div', { class: 'tabs' },
-    [['signup', 'Sign up'], ['score', 'Enter score'], ['results', 'Results']].map(([k, label]) =>
+    tabList.map(([k, label]) =>
       h('a', { href: `#/e/${id}/${k}`, class: k === tab ? 'on' : '' }, label)));
   const head = [h('h1', {}, ev.title || 'Sunshine Tour'), h('div', { class: 'muted' }, `${fmtDate(ev.event_date)} · ${ev.course}`), ev.notes ? h('p', {}, ev.notes) : null, tabs];
   const body = h('div');
   show(head, body);
   if (tab === 'signup') return signupView(ev, body);
   if (tab === 'score') return scoreView(ev, body, playerId);
+  if (tab === 'divisions' && DIVISION_DATES.includes(ev.event_date)) return divisionsView(ev, body);
   return resultsView(ev, body);
 }
 
@@ -313,6 +316,54 @@ async function resultsView(ev, root) {
     groupRows.length ? [h('h2', {}, `Team game: ${game.name}`), h('p', { class: 'muted', style: 'margin-top:0' }, game.rules, teams.some((t) => t.ghost) ? ' A 3-ball gets an imaginary 4th player whose score on each hole is the middle of the 3 scores.' : ''),
       h('table', {}, h('thead', {}, h('tr', {}, h('th', { class: 'num' }, '#'), h('th', {}, 'Group'), h('th', { class: 'num' }, 'Cards'), h('th', { class: 'num' }, 'Team score'))), h('tbody', {}, groupRows)),
       holeTable] : null);
+  fill(root, wrap);
+}
+
+// Events that also get a Divisions results page: the field split into two equal halves
+// by the handicap played off, with a Stableford leaderboard for each half.
+const DIVISION_DATES = ['2026-12-23'];
+
+// The field is everyone booked in (plus anyone with a score but no booking), so the
+// divisions stay put while scores come in. Lowest handicaps go in Division 1; with an
+// odd number the extra player goes in Division 1. Equal handicaps on the line are split by name.
+function splitDivisions(bks, scores, P, R) {
+  const ids = [...new Set([...bks.map((b) => b.player_id), ...scores.map((s) => s.player_id)])].filter((id) => P[id]);
+  const hc = (id) => Number(R[id]?.prev_hcap ?? P[id].handicap ?? 0);
+  ids.sort((a, b) => hc(a) - hc(b) || P[a].name.localeCompare(P[b].name));
+  const half = Math.ceil(ids.length / 2);
+  return { hc, divs: [ids.slice(0, half), ids.slice(half)] };
+}
+
+async function divisionsView(ev, root) {
+  const [plist, bks, scores, results] = await Promise.all([
+    players(), q(db.from('bookings').select('*').eq('event_id', ev.id)), q(db.from('scores').select('*').eq('event_id', ev.id)),
+    q(db.from('results').select('*').eq('event_id', ev.id)),
+  ]);
+  const P = byId(plist); const R = Object.fromEntries(results.map((r) => [r.player_id, r]));
+  const S = Object.fromEntries(scores.map((s) => [s.player_id, s]));
+  const slotOf = Object.fromEntries(bks.map((b) => [b.player_id, b.slot]));
+  const { hc, divs } = splitDivisions(bks, scores, P, R);
+  const board = (ids, n) => {
+    if (!ids.length) return null;
+    const range = `Handicaps ${formatHandicap(hc(ids[0]))} to ${formatHandicap(hc(ids[ids.length - 1]))}`;
+    const done = ids.filter((id) => S[id]).sort((a, b) => S[b].total - S[a].total || P[a].name.localeCompare(P[b].name));
+    const waiting = ids.filter((id) => !S[id]).sort((a, b) => P[a].name.localeCompare(P[b].name));
+    let pos = 0, last = null;
+    const rows = done.map((id, i) => {
+      if (S[id].total !== last) { pos = i + 1; last = S[id].total; }
+      return h('tr', {}, h('td', { class: 'num' }, pos), h('td', {}, P[id].name), h('td', {}, slotOf[id] != null ? LETTERS[slotOf[id]] : ''),
+        h('td', { class: 'num' }, formatHandicap(hc(id))), h('td', { class: 'num' }, h('strong', {}, S[id].total)));
+    }).concat(waiting.map((id) => h('tr', { class: 'muted' }, h('td', { class: 'num' }, ''), h('td', {}, P[id].name),
+      h('td', {}, slotOf[id] != null ? LETTERS[slotOf[id]] : ''), h('td', { class: 'num' }, formatHandicap(hc(id))), h('td', { class: 'num' }, '–'))));
+    return [h('h2', {}, `Division ${n}`), h('p', { class: 'muted', style: 'margin-top:0' }, `${range} · ${ids.length} players`),
+      h('table', {}, h('thead', {}, h('tr', {}, h('th', { class: 'num' }, '#'), h('th', {}, 'Player'), h('th', {}, 'Grp'),
+        h('th', { class: 'num' }, 'Hcap'), h('th', { class: 'num' }, 'Pts'))), h('tbody', {}, rows))];
+  };
+  const wrap = h('div', {},
+    h('div', { class: 'row spread' }, h('p', { class: 'muted', style: 'margin:0' }, `${scores.length} of ${bks.length} scores in${ev.status === 'final' ? ' · final' : ''}`),
+      h('button', { class: 'ghost small', onclick: () => wrap.classList.toggle('present') }, 'Big screen')),
+    h('p', { class: 'muted' }, 'This week the field is split into two equal divisions by the handicap played off, lowest handicaps in Division 1.'),
+    divs[0].length ? divs.flatMap((ids, i) => board(ids, i + 1) || []) : h('p', { class: 'muted' }, 'Nobody is booked in yet.'));
   fill(root, wrap);
 }
 
