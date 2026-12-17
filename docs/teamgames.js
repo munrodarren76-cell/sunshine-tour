@@ -87,6 +87,12 @@ export const TEAM_GAMES = [
     players: 4,
     needs: 'si',
     hole: (pts, { si }) => sum(best(pts, si <= 6 ? 3 : si <= 12 ? 2 : 1)),
+  },  {
+    id: 'best2',
+    name: '2 to Count',
+    rules: 'The best 2 scores in the team are added together on each hole. The hole totals are added together.',
+    players: 4,
+    hole: (pts) => sum(best(pts, 2)),
   },
 ];
 
