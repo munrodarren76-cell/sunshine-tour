@@ -125,6 +125,10 @@ alter table events add column if not exists groups_10 int not null default 0;
 alter table events add column if not exists first_tee_10 text;
 -- Weekly team game (see docs/teamgames.js for the list).
 alter table events add column if not exists team_game text not null default 'total';
+-- Nearest-the-pin winners for divisions events, by division then hole: {"1": {"4": player_id}}
+alter table events add column if not exists ntp jsonb not null default '{}';
+-- Distance from the pin in inches on par 3s, by hole: {"4": 30}
+alter table scores add column if not exists pin jsonb;
 
 -- Newer Supabase projects don't grant table access by default. Row level security
 -- below still decides what each person can actually do.

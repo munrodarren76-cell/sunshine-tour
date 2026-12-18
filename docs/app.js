@@ -239,10 +239,13 @@ async function signupView(ev, root) {
 }
 
 async function scoreView(ev, root, playerId = null) {
-  const [plist, bks, scores] = await Promise.all([
+  const [plist, bks, scores, cards] = await Promise.all([
     players(), q(db.from('bookings').select('*').eq('event_id', ev.id)), q(db.from('scores').select('*').eq('event_id', ev.id)),
+    courseCards().catch(() => ({})),
   ]);
   const P = byId(plist);
+  // On divisions days players also give their distance from the pin on each par 3 they hit.
+  const pinHoles = DIVISION_DATES.includes(ev.event_date) ? par3Holes(cards, ev.course) : [];
   if (ev.status === 'final' && !playerId) return fill(root, h('p', {}, 'Scores for this event are finalised. See Results.'));
 
   function pick() {
@@ -252,6 +255,18 @@ async function scoreView(ev, root, playerId = null) {
   function card(player) {
     const prev = scores.find((s) => s.player_id === player.id);
     const holes = prev ? [...prev.holes] : Array(18).fill(null);
+    const pin = { ...(prev?.pin || {}) };
+    const pinBox = (hole) => {
+      const v = pin[hole];
+      const ft = h('input', { type: 'number', min: 0, max: 99, inputmode: 'numeric', style: 'width:4.5em', value: v != null ? Math.floor(v / 12) : '' });
+      const inch = h('input', { type: 'number', min: 0, max: 11, inputmode: 'numeric', style: 'width:4.5em', value: v != null ? v % 12 : '' });
+      const set = () => {
+        if (ft.value === '' && inch.value === '') delete pin[hole];
+        else pin[hole] = Math.max(0, Number(ft.value || 0) * 12 + Number(inch.value || 0));
+      };
+      ft.addEventListener('input', set); inch.addEventListener('input', set);
+      return h('div', { class: 'muted', style: 'grid-column:1 / -1;font-size:.9rem' }, 'On the green? Distance from the pin: ', ft, ' ft ', inch, ' in');
+    };
     const totalEl = h('strong');
     const save = h('button', {}, 'Submit score');
     const update = () => {
@@ -264,12 +279,14 @@ async function scoreView(ev, root, playerId = null) {
       const btns = [0, 1, 2, 3, 4, 5].map((n) => h('button', { type: 'button', class: holes[i] === n ? 'on' : '', onclick: (e) => {
         holes[i] = n; [...e.target.parentNode.children].forEach((b) => b.classList.remove('on')); e.target.classList.add('on'); update();
       } }, n));
-      return h('div', { class: 'hole' }, h('strong', {}, `Hole ${i + 1}`), h('div', { class: 'pts' }, btns));
+      return h('div', { class: 'hole' }, h('strong', {}, `Hole ${i + 1}`), h('div', { class: 'pts' }, btns), pinHoles.includes(i + 1) ? pinBox(i + 1) : null);
     });
     save.addEventListener('click', async () => {
       save.disabled = true;
       try {
-        await q(db.from('scores').upsert({ event_id: ev.id, player_id: player.id, holes, total: holes.reduce((a, b) => a + b, 0) }, { onConflict: 'event_id,player_id' }));
+        const row = { event_id: ev.id, player_id: player.id, holes, total: holes.reduce((a, b) => a + b, 0) };
+        if (pinHoles.length) row.pin = pin;
+        await q(db.from('scores').upsert(row, { onConflict: 'event_id,player_id' }));
         toast(`Saved: ${player.name}, ${holes.reduce((a, b) => a + b, 0)} points`);
         location.hash = playerId ? `#/admin/e/${ev.id}` : `#/e/${ev.id}/results`;
       } catch (e) { fail(e); save.disabled = false; }
@@ -343,35 +360,109 @@ function splitDivisions(bks, scores, P, R) {
   return { hc, divs: [ids.slice(0, half), ids.slice(half)] };
 }
 
+// Prizes for each division: 1st to 4th, a booby for last, and nearest the pin on every par 3.
+// Nearest the pin comes from the distances players enter with their score, hole by hole in
+// order; nobody wins more than one, so a player already holding one is skipped for the next
+// nearest. The organiser can override any hole. A player can win a place and a nearest the pin.
+const PLACE_PRIZES = 4;
+const par3Holes = (cards, course) => (cards[course]?.par || []).map((p, i) => (Number(p) === 3 ? i + 1 : null)).filter(Boolean);
+const fmtPin = (inches) => `${Math.floor(inches / 12)}' ${inches % 12}"`;
+const ordinal = (n) => n + (['th', 'st', 'nd', 'rd'][(n % 100 - 20) % 10] || ['th', 'st', 'nd', 'rd'][n % 100] || 'th');
+// Equal points are split on countback: back 9, back 6, back 3, then the 18th.
+function countbackKey(s) {
+  const pts = s.holes || [];
+  const sum = (from) => pts.slice(from, 18).reduce((t, x) => t + (Number(x) || 0), 0);
+  return [s.total, sum(9), sum(12), sum(15), sum(17)];
+}
+function compareCountback(a, b) {
+  const ka = countbackKey(a), kb = countbackKey(b);
+  for (let i = 0; i < ka.length; i++) if (ka[i] !== kb[i]) return kb[i] - ka[i];
+  return 0;
+}
+function divisionPrizes(ids, S, P, ntp, par3s) {
+  const ranked = ids.filter((id) => S[id]).sort((a, b) => compareCountback(S[a], S[b]) || P[a].name.localeCompare(P[b].name));
+  const prize = {}; const problems = []; const pins = {};
+  const add = (id, label) => { (prize[id] ||= []).push(label); };
+  ranked.slice(0, PLACE_PRIZES).forEach((id, i) => add(id, ordinal(i + 1)));
+  if (ranked.length > PLACE_PRIZES) add(ranked[ranked.length - 1], 'Booby prize');
+  const ntpWon = new Set();
+  for (const hole of par3s) {
+    const list = ids.filter((id) => S[id]?.pin?.[hole] != null).map((id) => ({ id, d: Number(S[id].pin[hole]) }))
+      .sort((a, b) => a.d - b.d || P[a.id].name.localeCompare(P[b.id].name));
+    const chosen = ntp[hole] && ids.includes(ntp[hole]) ? ntp[hole] : null;
+    let winner = chosen;
+    if (chosen && ntpWon.has(chosen)) { problems.push(`${P[chosen].name} is picked for nearest the pin on hole ${hole} but already has one.`); winner = null; }
+    if (!chosen) winner = list.find((x) => !ntpWon.has(x.id))?.id || null;
+    pins[hole] = { list, winner, manual: !!chosen };
+    if (winner) { ntpWon.add(winner); add(winner, `Nearest the pin, hole ${hole}`); }
+  }
+  return { ranked, prize, problems, pins };
+}
+
 async function divisionsView(ev, root) {
-  const [plist, bks, scores, results] = await Promise.all([
+  const [plist, bks, scores, results, cards, admin] = await Promise.all([
     players(), q(db.from('bookings').select('*').eq('event_id', ev.id)), q(db.from('scores').select('*').eq('event_id', ev.id)),
-    q(db.from('results').select('*').eq('event_id', ev.id)),
+    q(db.from('results').select('*').eq('event_id', ev.id)), courseCards().catch(() => ({})), isAdmin().catch(() => false),
   ]);
   const P = byId(plist); const R = Object.fromEntries(results.map((r) => [r.player_id, r]));
   const S = Object.fromEntries(scores.map((s) => [s.player_id, s]));
   const slotOf = Object.fromEntries(bks.map((b) => [b.player_id, b.slot]));
   const { hc, divs } = splitDivisions(bks, scores, P, R);
+  const par3s = par3Holes(cards, ev.course);
+  const allNtp = ev.ntp || {};
+  const final = ev.status === 'final';
+  async function saveNtp(n, hole, value) {
+    const next = { ...allNtp, [n]: { ...(allNtp[n] || {}) } };
+    if (value === '') delete next[n][hole]; else next[n][hole] = Number(value);
+    try { await q(db.from('events').update({ ntp: next }).eq('id', ev.id)); toast('Nearest the pin saved'); route(); }
+    catch (e) {
+      fail(/ntp/.test(e?.message || '') ? new Error('Run this once in Supabase > SQL Editor first: alter table events add column if not exists ntp jsonb not null default \'{}\';') : e);
+    }
+  }
   const board = (ids, n) => {
     if (!ids.length) return null;
+    const ntp = allNtp[n] || {};
+    const { ranked, prize, problems, pins } = divisionPrizes(ids, S, P, ntp, par3s);
+    const pinTable = par3s.length ? h('div', {}, h('h3', {}, `Division ${n} nearest the pin`),
+      h('table', {}, h('thead', {}, h('tr', {}, h('th', {}, 'Hole'), h('th', {}, 'Nearest'), h('th', {}, '2nd'), h('th', {}, '3rd'))),
+        h('tbody', {}, par3s.map((hole) => {
+          const { list, winner } = pins[hole];
+          return h('tr', {}, h('td', {}, hole), [0, 1, 2].map((k) => h('td', {}, list[k]
+            ? [list[k].id === winner ? h('strong', {}, `🏅 ${P[list[k].id].name}`) : P[list[k].id].name, ' ', h('span', { class: 'muted' }, fmtPin(list[k].d))] : '')));
+        }))),
+      par3s.some((hole) => pins[hole].manual || (pins[hole].winner && !pins[hole].list.slice(0, 3).some((x) => x.id === pins[hole].winner)))
+        ? h('p', { class: 'muted' }, par3s.filter((hole) => pins[hole].winner).map((hole) => `Hole ${hole}: ${P[pins[hole].winner].name}${pins[hole].manual ? ' (organiser)' : ''}`).join(' · ')) : null) : null;
     const range = `Handicaps ${formatHandicap(hc(ids[0]))} to ${formatHandicap(hc(ids[ids.length - 1]))}`;
-    const done = ids.filter((id) => S[id]).sort((a, b) => S[b].total - S[a].total || P[a].name.localeCompare(P[b].name));
     const waiting = ids.filter((id) => !S[id]).sort((a, b) => P[a].name.localeCompare(P[b].name));
     let pos = 0, last = null;
-    const rows = done.map((id, i) => {
+    const rows = ranked.map((id, i) => {
       if (S[id].total !== last) { pos = i + 1; last = S[id].total; }
       return h('tr', {}, h('td', { class: 'num' }, pos), h('td', {}, P[id].name), h('td', {}, slotOf[id] != null ? LETTERS[slotOf[id]] : ''),
-        h('td', { class: 'num' }, formatHandicap(hc(id))), h('td', { class: 'num' }, h('strong', {}, S[id].total)));
+        h('td', { class: 'num' }, formatHandicap(hc(id))), h('td', { class: 'num' }, h('strong', {}, S[id].total)), h('td', {}, prize[id] ? `🏅 ${prize[id].join(' · ')}` : ''));
     }).concat(waiting.map((id) => h('tr', { class: 'muted' }, h('td', { class: 'num' }, ''), h('td', {}, P[id].name),
-      h('td', {}, slotOf[id] != null ? LETTERS[slotOf[id]] : ''), h('td', { class: 'num' }, formatHandicap(hc(id))), h('td', { class: 'num' }, '–'))));
+      h('td', {}, slotOf[id] != null ? LETTERS[slotOf[id]] : ''), h('td', { class: 'num' }, formatHandicap(hc(id))), h('td', { class: 'num' }, '–'), h('td', {}, ''))));
+    const order = (label) => (/^\d/.test(label) ? Number.parseInt(label, 10) : /Booby/.test(label) ? 50 : 100 + Number.parseInt(label.replace(/\D/g, ''), 10));
+    const winners = Object.entries(prize).flatMap(([id, labels]) => labels.map((l) => [id, l])).sort((a, b) => order(a[1]) - order(b[1]));
+    const ntpPicker = admin && par3s.length ? h('details', { style: 'margin-top:8px' }, h('summary', {}, `Change a nearest the pin winner, Division ${n} (organiser)`),
+      h('p', { class: 'muted' }, 'Leave a hole on "From distances" to use what players entered.'),
+      h('div', { class: 'row', style: 'flex-wrap:wrap;gap:8px;margin-top:8px' }, par3s.map((hole) => h('label', {}, `Hole ${hole} `,
+        h('select', { onchange: (e) => saveNtp(n, hole, e.target.value) }, h('option', { value: '' }, 'From distances'),
+          [...ids].sort((a, b) => P[a].name.localeCompare(P[b].name)).map((id) => h('option', { value: id, selected: ntp[hole] === id }, P[id].name))))))) : null;
     return [h('h2', {}, `Division ${n}`), h('p', { class: 'muted', style: 'margin-top:0' }, `${range} · ${ids.length} players`),
       h('table', {}, h('thead', {}, h('tr', {}, h('th', { class: 'num' }, '#'), h('th', {}, 'Player'), h('th', {}, 'Grp'),
-        h('th', { class: 'num' }, 'Hcap'), h('th', { class: 'num' }, 'Pts'))), h('tbody', {}, rows))];
+        h('th', { class: 'num' }, 'Hcap'), h('th', { class: 'num' }, 'Pts'), h('th', {}, 'Prize'))), h('tbody', {}, rows)),
+      pinTable,
+      h('div', {}, problems.map((t) => h('p', { class: 'flag' }, t))),
+      winners.length ? h('div', {}, h('h3', {}, `Division ${n} prizes${final ? '' : ' (provisional)'}`),
+        h('ul', {}, winners.map(([id, label]) => h('li', {}, `${label}: ${P[id].name}`)))) : null,
+      ntpPicker];
   };
   const wrap = h('div', {},
-    h('div', { class: 'row spread' }, h('p', { class: 'muted', style: 'margin:0' }, `${scores.length} of ${bks.length} scores in${ev.status === 'final' ? ' · final' : ''}`),
+    h('div', { class: 'row spread' }, h('p', { class: 'muted', style: 'margin:0' }, `${scores.length} of ${bks.length} scores in${final ? ' · final' : ''}`),
       h('button', { class: 'ghost small', onclick: () => wrap.classList.toggle('present') }, 'Big screen')),
-    h('p', { class: 'muted' }, 'This week the field is split into two equal divisions by the handicap played off, lowest handicaps in Division 1.'),
+    h('p', { class: 'muted' }, 'This week the field is split into two equal divisions by the handicap played off, lowest handicaps in Division 1. ',
+      `Each division has prizes for 1st to ${ordinal(PLACE_PRIZES)}, a booby prize for last and nearest the pin on every par 3${par3s.length ? ` (holes ${par3s.join(', ')})` : ''}. `,
+      'Players enter their distance from the pin on each par 3 with their score. A player can win a place and a nearest the pin, but only one nearest the pin: if the nearest already has one, it goes to the next nearest. Equal points are split on countback (back 9, 6, 3, then the 18th).'),
     divs[0].length ? divs.flatMap((ids, i) => board(ids, i + 1) || []) : h('p', { class: 'muted' }, 'Nobody is booked in yet.'));
   fill(root, wrap);
 }
