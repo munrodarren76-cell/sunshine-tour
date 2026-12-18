@@ -547,7 +547,7 @@ function pointsChart(rounds) {
 // Player history: every round a player has played, with filters like the Charts sheet.
 async function statsPage(name) {
   loading('Player history');
-  const [rounds, plist] = await Promise.all([allRounds(), players()]);
+  const [rounds, plist, apps] = await Promise.all([allRounds(), players(), seasonAppearances().catch(() => ({}))]);
   const known = new Set(plist.map((p) => p.name));
   const everyone = [...new Set([...plist.map((p) => p.name), ...rounds.map((r) => r.player)])].sort((a, b) => a.localeCompare(b))
     .map((n) => ({ name: n, active: true, current: plist.find((p) => p.name === n) }));
@@ -562,6 +562,7 @@ async function statsPage(name) {
     history.replaceState(null, '', '#/stats/' + encodeURIComponent(p.name));
     const [from, to] = period.range();
     const mine = rounds.filter((r) => r.player === p.name);
+    const allTime = Object.values(apps[p.name] || {}).reduce((a, b) => a + b, 0);
     const sel = mine.filter((r) => r.round_date >= from && r.round_date <= to && (!courseSel.value || r.course === courseSel.value));
     const chrono = [...sel].sort((a, b) => a.round_date.localeCompare(b.round_date));
     const hc9 = new Map(chrono.map((r, i) => {
@@ -577,9 +578,12 @@ async function statsPage(name) {
     const tile = (label, value) => h('div', { class: 'card', style: 'flex:1;min-width:120px;margin:0' }, h('div', { class: 'muted', style: 'font-size:.85rem' }, label), h('div', { style: 'font-size:1.4rem;font-weight:700' }, value));
     fill(root,
       h('div', { class: 'row spread' }, h('h2', { style: 'margin:0' }, p.name), h('button', { class: 'ghost small', onclick: pick }, 'Someone else')),
-      h('p', { class: 'muted', style: 'margin:4px 0' }, mine.length ? `First round ${fmtDate(mine[0].round_date)} · ${mine.length} rounds in all` : 'No rounds yet.'),
+      h('p', { class: 'muted', style: 'margin:4px 0' }, [
+        allTime ? `${allTime} all-time appearances` : null,
+        mine.length ? `${mine.length} rounds with scores recorded since ${fmtDate(mine[0].round_date)}` : 'No scored rounds yet',
+      ].filter(Boolean).join(' · ') + '.'),
       h('div', { class: 'row', style: 'margin:10px 0' },
-        tile('Appearances', sel.length), tile('Average points', sel.length ? avgOf(sel.map((r) => r.total)).toFixed(1) : '–'),
+        tile('Rounds recorded', sel.length), tile('Average points', sel.length ? avgOf(sel.map((r) => r.total)).toFixed(1) : '–'),
         tile('Best round', best ? `${best.total} (${shortDate(best.round_date)})` : '–'), tile('Earnings', money(earnings)),
         tile('Handicap now', p.current ? formatHandicap(p.current.handicap) : mine.length && mine[mine.length - 1].new_hcap != null ? formatHandicap(mine[mine.length - 1].new_hcap) : '–')),
       sel.length ? [
@@ -670,8 +674,8 @@ async function holesPage(tab = 'best') {
 }
 
 // All-time appearances: seasons up to 2026 from the old sheet, later seasons counted from the app.
-async function appearancesPage() {
-  loading('All-time appearances');
+// Appearances by player and season: { player: { season: count } }.
+async function seasonAppearances() {
   const [seed, live] = await Promise.all([
     q(db.from('season_appearances').select('*').range(0, 4999)),
     q(db.from('all_rounds').select('player,round_date').eq('live', true).range(0, 9999)),
@@ -681,6 +685,12 @@ async function appearancesPage() {
   const add = (p, y, n) => { (apps[p] ||= {})[y] = (apps[p][y] || 0) + n; };
   seed.forEach((r) => add(r.player, r.season, r.apps));
   live.forEach((r) => { const y = seasonOf(r.round_date); if (y > lastSeeded) add(r.player, y, 1); });
+  return apps;
+}
+
+async function appearancesPage() {
+  loading('All-time appearances');
+  const apps = await seasonAppearances();
   const seasons = [...new Set(Object.values(apps).flatMap((o) => Object.keys(o).map(Number)))].sort((a, b) => b - a);
   const rows = Object.entries(apps).map(([p, o]) => ({ p, o, total: Object.values(o).reduce((a, b) => a + b, 0), n: Object.values(o).filter((x) => x > 0).length }))
     .sort((a, b) => b.total - a.total || a.p.localeCompare(b.p));
