@@ -5,9 +5,8 @@ body { margin:0; font:16px/1.45 system-ui,-apple-system,"Segoe UI",Roboto,sans-s
 .top a { color:#fff; text-decoration:none; }
 .brand { font-weight:800; font-size:1.6rem; letter-spacing:.01em; line-height:1.15; }
 .brand .club { font-weight:600; font-size:1rem; opacity:.9; margin-left:4px; white-space:nowrap; }
-.club-right { font-weight:600; font-size:1rem; opacity:.9; }
 .top nav { flex-basis:100%; }
-@media (max-width:600px) { .club-right { display:none; } .brand .club { display:block; margin-left:0; } }
+@media (max-width:600px) { .brand { font-size:1.3rem; } .brand .club { font-size:.85rem; margin-left:2px; } }
 nav { display:flex; flex-wrap:wrap; gap:4px 14px; font-size:.95rem; }
 nav a { opacity:.9; }
 main { max-width:900px; margin:0 auto; padding:14px; }
