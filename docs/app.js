@@ -368,23 +368,16 @@ const PLACE_PRIZES = 4;
 const par3Holes = (cards, course) => (cards[course]?.par || []).map((p, i) => (Number(p) === 3 ? i + 1 : null)).filter(Boolean);
 const fmtPin = (inches) => `${Math.floor(inches / 12)}' ${inches % 12}"`;
 const ordinal = (n) => n + (['th', 'st', 'nd', 'rd'][(n % 100 - 20) % 10] || ['th', 'st', 'nd', 'rd'][n % 100] || 'th');
-// Equal points are split on countback: back 9, back 6, back 3, then the 18th.
-function countbackKey(s) {
-  const pts = s.holes || [];
-  const sum = (from) => pts.slice(from, 18).reduce((t, x) => t + (Number(x) || 0), 0);
-  return [s.total, sum(9), sum(12), sum(15), sum(17)];
-}
-function compareCountback(a, b) {
-  const ka = countbackKey(a), kb = countbackKey(b);
-  for (let i = 0; i < ka.length; i++) if (ka[i] !== kb[i]) return kb[i] - ka[i];
-  return 0;
-}
 function divisionPrizes(ids, S, P, ntp, par3s) {
-  const ranked = ids.filter((id) => S[id]).sort((a, b) => compareCountback(S[a], S[b]) || P[a].name.localeCompare(P[b].name));
+  // No countback: equal points share the position (two on 40 are joint 1st, the next is 3rd).
+  const ranked = ids.filter((id) => S[id]).sort((a, b) => S[b].total - S[a].total || P[a].name.localeCompare(P[b].name));
+  const pos = (id) => 1 + ranked.filter((x) => S[x].total > S[id].total).length;
+  const tied = (id) => ranked.filter((x) => S[x].total === S[id].total).length > 1;
   const prize = {}; const problems = []; const pins = {};
   const add = (id, label) => { (prize[id] ||= []).push(label); };
-  ranked.slice(0, PLACE_PRIZES).forEach((id, i) => add(id, ordinal(i + 1)));
-  if (ranked.length > PLACE_PRIZES) add(ranked[ranked.length - 1], 'Booby prize');
+  ranked.filter((id) => pos(id) <= PLACE_PRIZES).forEach((id) => add(id, `${tied(id) ? 'Joint ' : ''}${ordinal(pos(id))}`));
+  const lastId = ranked[ranked.length - 1];
+  if (lastId && pos(lastId) > PLACE_PRIZES) ranked.filter((id) => S[id].total === S[lastId].total).forEach((id) => add(id, tied(id) ? 'Joint booby prize' : 'Booby prize'));
   const ntpWon = new Set();
   for (const hole of par3s) {
     const list = ids.filter((id) => S[id]?.pin?.[hole] != null).map((id) => ({ id, d: Number(S[id].pin[hole]) }))
@@ -441,7 +434,7 @@ async function divisionsView(ev, root) {
         h('td', { class: 'num' }, formatHandicap(hc(id))), h('td', { class: 'num' }, h('strong', {}, S[id].total)), h('td', {}, prize[id] ? `🏅 ${prize[id].join(' · ')}` : ''));
     }).concat(waiting.map((id) => h('tr', { class: 'muted' }, h('td', { class: 'num' }, ''), h('td', {}, P[id].name),
       h('td', {}, slotOf[id] != null ? LETTERS[slotOf[id]] : ''), h('td', { class: 'num' }, formatHandicap(hc(id))), h('td', { class: 'num' }, '–'), h('td', {}, ''))));
-    const order = (label) => (/^\d/.test(label) ? Number.parseInt(label, 10) : /Booby/.test(label) ? 50 : 100 + Number.parseInt(label.replace(/\D/g, ''), 10));
+    const order = (label) => (/^(Joint )?\d/.test(label) ? Number.parseInt(label.replace(/^Joint /, ''), 10) : /booby/i.test(label) ? 50 : 100 + Number.parseInt(label.replace(/\D/g, ''), 10));
     const winners = Object.entries(prize).flatMap(([id, labels]) => labels.map((l) => [id, l])).sort((a, b) => order(a[1]) - order(b[1]));
     const ntpPicker = admin && par3s.length ? h('details', { style: 'margin-top:8px' }, h('summary', {}, `Change a nearest the pin winner, Division ${n} (organiser)`),
       h('p', { class: 'muted' }, 'Leave a hole on "From distances" to use what players entered.'),
@@ -462,7 +455,7 @@ async function divisionsView(ev, root) {
       h('button', { class: 'ghost small', onclick: () => wrap.classList.toggle('present') }, 'Big screen')),
     h('p', { class: 'muted' }, 'This week the field is split into two equal divisions by the handicap played off, lowest handicaps in Division 1. ',
       `Each division has prizes for 1st to ${ordinal(PLACE_PRIZES)}, a booby prize for last and nearest the pin on every par 3${par3s.length ? ` (holes ${par3s.join(', ')})` : ''}. `,
-      'Players enter their distance from the pin on each par 3 with their score. A player can win a place and a nearest the pin, but only one nearest the pin: if the nearest already has one, it goes to the next nearest. Equal points are split on countback (back 9, 6, 3, then the 18th).'),
+      'Players enter their distance from the pin on each par 3 with their score. A player can win a place and a nearest the pin, but only one nearest the pin: if the nearest already has one, it goes to the next nearest. There is no countback: equal points share the position.'),
     divs[0].length ? divs.flatMap((ids, i) => board(ids, i + 1) || []) : h('p', { class: 'muted' }, 'Nobody is booked in yet.'));
   fill(root, wrap);
 }
