@@ -179,6 +179,12 @@ const EVENT_PHOTOS = {
       { src: 'img/centurions/jim-dufosee-100.jpg', caption: 'Jim Dufosee: Centurion, 100 appearances' },
     ],
   },
+  '2026-12-31': {
+    title: '🏛️ Double Centurion',
+    photos: [
+      { src: 'img/centurions/bert-weedon-200.jpg', caption: 'Bert Weedon: Double Centurion, 200 appearances' },
+    ],
+  },
 };
 
 function eventPhotos(ev) {
@@ -186,7 +192,7 @@ function eventPhotos(ev) {
   if (!set) return null;
   return h('section', { class: 'event-photos' },
     set.title ? h('h2', {}, set.title) : null,
-    h('div', { class: 'photo-row' }, set.photos.map((p) =>
+    h('div', { class: set.photos.length === 1 ? 'photo-row one' : 'photo-row' }, set.photos.map((p) =>
       h('figure', {},
         h('a', { href: p.src, target: '_blank', rel: 'noopener' }, h('img', { src: p.src, alt: p.caption, loading: 'lazy' })),
         h('figcaption', {}, p.caption)))));
