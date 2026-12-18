@@ -172,11 +172,11 @@ export const HONOURS = {
 
 export const REPORTS = [
  {
-  "title": "End of Season Report 2025",
+  "title": "End of Season Report 2026",
   "file": "1KZ0I9C4LPlq4_cTDrXsU157sQmu6lb2n"
  },
  {
-  "title": "Yearly Comparison 2025",
+  "title": "Yearly Comparison",
   "file": "1JrlbNQW-0ZFuGm7F_hedLyakniiJHlrd"
  }
 ];
