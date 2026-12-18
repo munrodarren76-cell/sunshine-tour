@@ -330,7 +330,7 @@ export const SUMMER_TOURS = [
 export const GALLERY = [
  [
   "Tour Dinner 2026",
-  "https://photos.google.com/share/AF1QipOSZnx5tCHV9SYW2EJdbwg1RrS6ORB0yWueZWzv3uGVhHRKUHv_JaRsbgD2bcrzsQ?key=bDUtSGMtM3FJUWVIamhQdDdGbUlCWm9GUWVtRkJn"
+  "https://photos.app.goo.gl/QBkXwjvESjaFSwE2A"
  ],
  [
   "Tour Dinner 2025",
