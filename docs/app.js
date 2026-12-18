@@ -137,6 +137,23 @@ async function partnerCounts(season, excludeEventId) {
 }
 
 // ---------- pages ----------
+// What players see first: the photo from the old website's front page, then a way in.
+const INVITE = (url) => '☀️ The Sunshine Tour has a new web app! Sign up for tee times, enter your scores and see live results here:\n'
+  + url + '\n\nTip: open it on your phone and choose "Add to Home Screen" so it works like an app.';
+function welcomePage() {
+  const url = location.origin + location.pathname;
+  const [year, name] = HONOURS.money?.[0] || [];
+  show(h('div', { class: 'welcome' },
+    h('img', { src: 'img/welcome.jpg', alt: name ? `${name}, ${year} leading money winner` : 'Sunshine Tour presentation' }),
+    name ? h('p', { class: 'caption' }, `${year} Leading Money Winner: ${name}`) : null,
+    h('h1', {}, 'Welcome to the Sunshine 🌞 Tour'),
+    h('div', { class: 'row', style: 'justify-content:center' },
+      h('a', { href: '#/events', class: 'btn' }, 'Events and sign-up'),
+      h('a', { href: '#/history', class: 'btn ghost' }, 'Results')),
+    h('div', { class: 'row', style: 'justify-content:center;margin-top:14px' },
+      h('a', { href: 'https://wa.me/?text=' + encodeURIComponent(INVITE(url)), target: '_blank', rel: 'noopener', class: 'btn whatsapp' }, 'Share on WhatsApp'))));
+}
+
 async function homePage() {
   const evs = await q(db.from('events').select('*').order('event_date', { ascending: false }).limit(30));
   const upcoming = evs.filter((e) => e.event_date >= today()).reverse();
@@ -1245,7 +1262,8 @@ async function route() {
     else if (parts[0] === 'holes') await holesPage(parts[1] || 'best');
     else if (parts[0] === 'club') clubPage(parts[1], parts[2]);
     else if (parts[0] === 'admin') await adminPage(parts[1], parts[2]);
-    else await homePage();
+    else if (parts[0] === 'events') await homePage();
+    else welcomePage();
   } catch (e) {
     fail(e);
     const msg = e?.message || String(e);
