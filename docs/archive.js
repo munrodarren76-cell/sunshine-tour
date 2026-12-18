@@ -173,11 +173,11 @@ export const HONOURS = {
 export const REPORTS = [
  {
   "title": "End of Season Report 2025",
-  "file": "1o1oqnxlmALdLnogEK2CSTjySkggskhyW"
+  "file": "1KZ0I9C4LPlq4_cTDrXsU157sQmu6lb2n"
  },
  {
   "title": "Yearly Comparison 2025",
-  "file": "1COSrH5jlFs4-fWU_23SOqo4qzqiinxYs"
+  "file": "1JrlbNQW-0ZFuGm7F_hedLyakniiJHlrd"
  }
 ];
 
@@ -330,7 +330,7 @@ export const SUMMER_TOURS = [
 export const GALLERY = [
  [
   "Tour Dinner 2026",
-  "https://photos.google.com/share/AF1QipOSZnx5tCHV9SYW2EJdbwg1RrS6ORB0yWueZWzv3uGVhHRKUHv_JaRsbgD2bcrzsQ?key=bDUtSGMtM3FJUWVIamhQdDdGbUlCWm9GUWVtRkJn"
+  "https://photos.app.goo.gl/QBkXwjvESjaFSwE2A"
  ],
  [
   "Tour Dinner 2025",
