@@ -44,6 +44,9 @@ function teeTime(ev, slot) {
   const m = hh * 60 + mm + (tenth ? slot - ev.groups : slot) * ev.interval_min;
   return String(Math.floor(m / 60)).padStart(2, '0') + ':' + String(m % 60).padStart(2, '0');
 }
+// Slots in tee-time order: earliest first, and at the same time the 1st tee before the 10th.
+const slotsInTeeOrder = (ev) => Array.from({ length: totalSlots(ev) }, (_, s) => s)
+  .sort((a, b) => teeTime(ev, a).localeCompare(teeTime(ev, b)) || isTenth(ev, a) - isTenth(ev, b) || a - b);
 function fmtDate(d) {
   return new Date(d + 'T12:00:00').toLocaleDateString('en-GB', { weekday: 'short', day: 'numeric', month: 'short', year: 'numeric' });
 }
@@ -205,7 +208,7 @@ async function signupView(ev, root) {
   if (open) status.append(h('p', { class: 'muted', style: 'margin:.5em 0 0' }, 'Green tags show players you haven\'t played with yet this season.'));
 
   const slots = [];
-  for (let s = 0; s < totalSlots(ev); s++) {
+  for (const s of slotsInTeeOrder(ev)) {
     const inSlot = bks.filter((b) => b.slot === s);
     const seats = inSlot.map((b) => {
       const p = P[b.player_id];
@@ -770,7 +773,7 @@ async function adminEvent(id) {
   // --- start list
   function startList() {
     const lines = [`Sunshine 🌞 Tour – ${fmtDate(ev.event_date)} – ${ev.course}`];
-    for (let s = 0; s < totalSlots(ev); s++) {
+    for (const s of slotsInTeeOrder(ev)) {
       const names = bks.filter((b) => b.slot === s).map((b) => P[b.player_id]?.name);
       if (names.length) lines.push(`${teeLabel(ev, s)} (${LETTERS[s]}): ${names.join(', ')}`);
     }
@@ -853,7 +856,7 @@ async function adminEvent(id) {
 
   // --- bookings: move, add, remove
   const slotOptions = (cur) => [h('option', { value: '', selected: cur == null }, 'Any time'),
-    ...Array.from({ length: totalSlots(ev) }, (_, s) => h('option', { value: s, selected: cur === s }, `${teeLabel(ev, s)} ${LETTERS[s]} (${bks.filter((b) => b.slot === s).length})`))];
+    ...slotsInTeeOrder(ev).map((s) => h('option', { value: s, selected: cur === s }, `${teeLabel(ev, s)} ${LETTERS[s]} (${bks.filter((b) => b.slot === s).length})`))];
   const bookingRows = [...bks].sort((a, b) => (a.slot ?? 99) - (b.slot ?? 99) || (P[a.player_id]?.name || '').localeCompare(P[b.player_id]?.name || '')).map((b) => {
     const sel = h('select', {}, slotOptions(b.slot));
     sel.addEventListener('change', async () => {
