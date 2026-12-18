@@ -70,3 +70,10 @@ table.mini tr.lead td { font-weight:600; }
 main a { color:var(--green); }
 tr.me td { background:var(--green-l); font-weight:600; }
 .card.game { border-color:var(--sun); background:#fffaf0; }
+.tabs.wrap { flex-wrap:wrap; }
+.tabs.wrap a { flex:1 1 30%; }
+.writeup p { margin:.6em 0; }
+img.photo { width:100%; height:auto; border-radius:12px; border:1px solid var(--line); margin:8px 0; display:block; }
+a.tile { display:flex; flex-direction:column; gap:8px; text-decoration:none; color:var(--ink); }
+a.tile img { width:100%; height:130px; object-fit:cover; border-radius:8px; }
+a.tile .big { font-size:2rem; }
