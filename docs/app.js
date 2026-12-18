@@ -343,9 +343,9 @@ function splitDivisions(bks, scores, P, R) {
   return { hc, divs: [ids.slice(0, half), ids.slice(half)] };
 }
 
-// Prizes for each division: 1st to 4th, a booby for last, and nearest the pin on every par 3.
-// Nobody wins more than one prize. The nearest-the-pin winners (picked by the organiser on this
-// page) keep that prize, and the places and booby pass to the next player who has no prize yet.
+// Prizes for each division: 1st to 4th, a booby for last, and nearest the pin on every par 3
+// (picked by the organiser on this page). A player can win a place and a nearest the pin,
+// but only one nearest the pin.
 const PLACE_PRIZES = 4;
 const ordinal = (n) => n + (['th', 'st', 'nd', 'rd'][(n % 100 - 20) % 10] || ['th', 'st', 'nd', 'rd'][n % 100] || 'th');
 // Equal points are split on countback: back 9, back 6, back 3, then the 18th.
@@ -362,15 +362,16 @@ function compareCountback(a, b) {
 function divisionPrizes(ids, S, P, ntp, par3s) {
   const ranked = ids.filter((id) => S[id]).sort((a, b) => compareCountback(S[a], S[b]) || P[a].name.localeCompare(P[b].name));
   const prize = {}; const problems = [];
+  const add = (id, label) => { (prize[id] ||= []).push(label); };
+  ranked.slice(0, PLACE_PRIZES).forEach((id, i) => add(id, ordinal(i + 1)));
+  if (ranked.length > PLACE_PRIZES) add(ranked[ranked.length - 1], 'Booby prize');
+  const ntpWon = new Set();
   for (const hole of par3s) {
     const id = ntp[hole];
     if (!id || !ids.includes(id)) continue;
-    if (prize[id]) problems.push(`${P[id].name} is down for nearest the pin on more than one hole. Pick the next nearest on one of them.`);
-    else prize[id] = `Nearest the pin, hole ${hole}`;
+    if (ntpWon.has(id)) { problems.push(`${P[id].name} is down for nearest the pin on more than one hole. Pick the next nearest on hole ${hole}.`); continue; }
+    ntpWon.add(id); add(id, `Nearest the pin, hole ${hole}`);
   }
-  const free = ranked.filter((id) => !prize[id]);
-  free.slice(0, PLACE_PRIZES).forEach((id, i) => { prize[id] = ordinal(i + 1); });
-  if (free.length > PLACE_PRIZES) prize[free[free.length - 1]] = 'Booby prize';
   return { ranked, prize, problems };
 }
 
@@ -405,11 +406,11 @@ async function divisionsView(ev, root) {
     const rows = ranked.map((id, i) => {
       if (S[id].total !== last) { pos = i + 1; last = S[id].total; }
       return h('tr', {}, h('td', { class: 'num' }, pos), h('td', {}, P[id].name), h('td', {}, slotOf[id] != null ? LETTERS[slotOf[id]] : ''),
-        h('td', { class: 'num' }, formatHandicap(hc(id))), h('td', { class: 'num' }, h('strong', {}, S[id].total)), h('td', {}, prize[id] ? `🏅 ${prize[id]}` : ''));
+        h('td', { class: 'num' }, formatHandicap(hc(id))), h('td', { class: 'num' }, h('strong', {}, S[id].total)), h('td', {}, prize[id] ? `🏅 ${prize[id].join(' · ')}` : ''));
     }).concat(waiting.map((id) => h('tr', { class: 'muted' }, h('td', { class: 'num' }, ''), h('td', {}, P[id].name),
       h('td', {}, slotOf[id] != null ? LETTERS[slotOf[id]] : ''), h('td', { class: 'num' }, formatHandicap(hc(id))), h('td', { class: 'num' }, '–'), h('td', {}, ''))));
     const order = (label) => (/^\d/.test(label) ? Number.parseInt(label, 10) : /Booby/.test(label) ? 50 : 100 + Number.parseInt(label.replace(/\D/g, ''), 10));
-    const winners = Object.entries(prize).sort((a, b) => order(a[1]) - order(b[1]));
+    const winners = Object.entries(prize).flatMap(([id, labels]) => labels.map((l) => [id, l])).sort((a, b) => order(a[1]) - order(b[1]));
     const ntpPicker = admin && par3s.length ? h('details', { style: 'margin-top:8px' }, h('summary', {}, `Nearest the pin winners, Division ${n} (organiser)`),
       h('div', { class: 'row', style: 'flex-wrap:wrap;gap:8px;margin-top:8px' }, par3s.map((hole) => h('label', {}, `Hole ${hole} `,
         h('select', { onchange: (e) => saveNtp(n, hole, e.target.value) }, h('option', { value: '' }, '–'),
@@ -427,7 +428,7 @@ async function divisionsView(ev, root) {
       h('button', { class: 'ghost small', onclick: () => wrap.classList.toggle('present') }, 'Big screen')),
     h('p', { class: 'muted' }, 'This week the field is split into two equal divisions by the handicap played off, lowest handicaps in Division 1. ',
       `Each division has prizes for 1st to ${ordinal(PLACE_PRIZES)}, a booby prize for last and nearest the pin on every par 3${par3s.length ? ` (holes ${par3s.join(', ')})` : ''}. `,
-      'Nobody wins more than one prize: nearest-the-pin winners keep that prize, and places pass to the next player down. Equal points are split on countback (back 9, 6, 3, then the 18th).'),
+      'A player can win a place and a nearest the pin, but only one nearest the pin. Equal points are split on countback (back 9, 6, 3, then the 18th).'),
     divs[0].length ? divs.flatMap((ids, i) => board(ids, i + 1) || []) : h('p', { class: 'muted' }, 'Nobody is booked in yet.'));
   fill(root, wrap);
 }
