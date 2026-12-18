@@ -51,3 +51,9 @@ Events listed in `DIVISION_DATES` in `docs/app.js` get a Divisions tab: the fiel
 alter table events add column if not exists ntp jsonb not null default '{}';
 alter table scores add column if not exists pin jsonb;
 ```
+
+## Hiding results until the reveal
+
+On the organiser's event page, "🤫 Hide results from players" keeps that event's leaderboard secret. Players can still send and correct their scores, and the Results and Divisions tabs show "Results are under wraps" with a count of scores in, but nobody except the logged-in organiser can see any points. The hidden scores also stay out of Results by date, Player history and Course stats. Press "🎉 Reveal results" when you're ready and everyone can see them straight away. You can finalise while results are hidden; they stay hidden until you reveal them.
+
+The database does the hiding, not just the page, so nobody can peek. To switch this on, run `hide-results.sql` once in Supabase > SQL Editor.

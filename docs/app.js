@@ -255,12 +255,31 @@ async function signupView(ev, root) {
     h('p', { class: 'muted' }, `${bks.length} booked`));
 }
 
+// ---------- hidden results ----------
+// The organiser can hide an event's results until a moment of their choosing. While hidden,
+// the database only gives scores to the organiser, so players see a holding message instead.
+const resultsHidden = (ev) => !!ev.results_hidden;
+// Who has sent a score (no points), for the "12 of 36 scores in" count while results are hidden.
+async function scoresIn(evId) {
+  const rows = await q(db.rpc('scores_in', { p_event: evId }));
+  return new Set(rows.map((x) => Number(typeof x === 'object' && x ? Object.values(x)[0] : x)));
+}
+function hiddenNotice(ev, bks, sent) {
+  return h('div', { class: 'card hidden-results' }, h('div', { class: 'big' }, '🤫'),
+    h('h2', {}, 'Results are under wraps'),
+    h('p', {}, 'The organiser is keeping the scores secret until the big reveal. Check back here when they give the word.'),
+    h('p', { class: 'muted' }, `${sent.size} of ${bks.length} scores in`));
+}
+const hiddenBanner = () => h('p', { class: 'flag' }, '🤫 Hidden from players. Only you can see these results until you press "Reveal results" on the organiser\'s event page.');
+
 async function scoreView(ev, root, playerId = null) {
   const [plist, bks, scores, cards] = await Promise.all([
     players(), q(db.from('bookings').select('*').eq('event_id', ev.id)), q(db.from('scores').select('*').eq('event_id', ev.id)),
     courseCards().catch(() => ({})),
   ]);
   const P = byId(plist);
+  // While results are hidden players can't read cards, so we only know who has sent one.
+  const sent = resultsHidden(ev) && !scores.length ? await scoresIn(ev.id).catch(() => new Set()) : new Set();
   // On divisions days players also give their distance from the pin on each par 3 they hit.
   const pinHoles = DIVISION_DATES.includes(ev.event_date) ? par3Holes(cards, ev.course) : [];
   if (ev.status === 'final' && !playerId) return fill(root, h('p', {}, 'Scores for this event are finalised. See Results.'));
@@ -271,6 +290,7 @@ async function scoreView(ev, root, playerId = null) {
   }
   function card(player) {
     const prev = scores.find((s) => s.player_id === player.id);
+    const resent = !prev && sent.has(player.id);
     const holes = prev ? [...prev.holes] : Array(18).fill(null);
     const pin = { ...(prev?.pin || {}) };
     const pinBox = (hole) => {
@@ -290,7 +310,7 @@ async function scoreView(ev, root, playerId = null) {
       const done = holes.filter((x) => x != null).length;
       totalEl.textContent = `${holes.reduce((a, b) => a + (b || 0), 0)} points`;
       save.disabled = done < 18;
-      save.textContent = done < 18 ? `${18 - done} holes to go` : prev ? 'Update score' : 'Submit score';
+      save.textContent = done < 18 ? `${18 - done} holes to go` : prev || resent ? 'Update score' : 'Submit score';
     };
     const rows = holes.map((_, i) => {
       const btns = [0, 1, 2, 3, 4, 5].map((n) => h('button', { type: 'button', class: holes[i] === n ? 'on' : '', onclick: (e) => {
@@ -303,14 +323,16 @@ async function scoreView(ev, root, playerId = null) {
       try {
         const row = { event_id: ev.id, player_id: player.id, holes, total: holes.reduce((a, b) => a + b, 0) };
         if (pinHoles.length) row.pin = pin;
-        await q(db.from('scores').upsert(row, { onConflict: 'event_id,player_id' }));
+        await saveScore(row);
         toast(`Saved: ${player.name}, ${holes.reduce((a, b) => a + b, 0)} points`);
         location.hash = playerId ? `#/admin/e/${ev.id}` : `#/e/${ev.id}/results`;
       } catch (e) { fail(e); save.disabled = false; }
     });
     fill(root, 
       h('div', { class: 'row spread' }, h('h2', { style: 'margin:0' }, player.name), h('button', { class: 'ghost small', onclick: pick }, 'Someone else')),
-      prev ? h('p', { class: 'muted' }, 'You\'ve already sent a score. Change it below if needed.') : h('p', { class: 'muted' }, 'Tap the Stableford points for each hole.'),
+      prev ? h('p', { class: 'muted' }, 'You\'ve already sent a score. Change it below if needed.')
+        : resent ? h('p', { class: 'flag' }, 'You\'ve already sent a score. Results are hidden until the organiser reveals them, so to change it, tap in your whole card again.')
+        : h('p', { class: 'muted' }, 'Tap the Stableford points for each hole.'),
       h('div', { class: 'holes' }, rows),
       h('div', { class: 'total row spread' }, totalEl, save));
     update();
@@ -319,11 +341,22 @@ async function scoreView(ev, root, playerId = null) {
   who ? card(who) : pick();
 }
 
+// Saves through the save_score database function, which still works while results are hidden.
+// Falls back to a plain upsert if hide-results.sql hasn't been run yet.
+async function saveScore(row) {
+  const { error } = await db.rpc('save_score', { p_event: row.event_id, p_player: row.player_id, p_holes: row.holes, p_pin: row.pin ?? null });
+  if (!error) return;
+  if (error.code === 'PGRST202' || /save_score/.test(error.message || '')) return q(db.from('scores').upsert(row, { onConflict: 'event_id,player_id' }));
+  throw error;
+}
+
 async function resultsView(ev, root) {
   const [plist, bks, scores, results, cards] = await Promise.all([
     players(), q(db.from('bookings').select('*').eq('event_id', ev.id)), q(db.from('scores').select('*').eq('event_id', ev.id)),
     q(db.from('results').select('*').eq('event_id', ev.id)), courseCards().catch(() => ({})),
   ]);
+  const admin = resultsHidden(ev) && await isAdmin().catch(() => false);
+  if (resultsHidden(ev) && !admin) return fill(root, hiddenNotice(ev, bks, await scoresIn(ev.id).catch(() => new Set())));
   const P = byId(plist); const R = Object.fromEntries(results.map((r) => [r.player_id, r]));
   const slotOf = Object.fromEntries(bks.map((b) => [b.player_id, b.slot]));
   const final = ev.status === 'final';
@@ -350,7 +383,7 @@ async function resultsView(ev, root) {
     h('div', { class: 'scroll', style: 'overflow-x:auto' }, h('table', { class: 'cards' },
       h('thead', {}, h('tr', {}, h('th', {}, 'Group'), Array.from({ length: 18 }, (_, i) => h('th', { class: 'num' }, i + 1)), h('th', { class: 'num' }, 'Total'))),
       h('tbody', {}, teams.map((t) => h('tr', {}, h('td', {}, groupLetter(ev, t.slot)), t.holes.map((x) => h('td', { class: 'num' }, x)), h('td', { class: 'num' }, h('strong', {}, t.total)))))))) : null;
-  const wrap = h('div', {},
+  const wrap = h('div', {}, admin ? hiddenBanner() : null,
     h('div', { class: 'row spread' }, h('p', { class: 'muted', style: 'margin:0' }, `${scores.length} of ${bks.length} scores in${final ? ' · final' : ''}`),
       h('button', { class: 'ghost small', onclick: () => wrap.classList.toggle('present') }, 'Big screen')),
     h('table', {}, h('thead', {}, h('tr', {}, h('th', { class: 'num' }, '#'), h('th', {}, 'Player'), h('th', {}, 'Grp'), h('th', { class: 'num' }, 'Pts'),
@@ -415,6 +448,7 @@ async function divisionsView(ev, root) {
     q(db.from('results').select('*').eq('event_id', ev.id)), courseCards().catch(() => ({})), isAdmin().catch(() => false),
   ]);
   const P = byId(plist); const R = Object.fromEntries(results.map((r) => [r.player_id, r]));
+  if (resultsHidden(ev) && !admin) return fill(root, hiddenNotice(ev, bks, await scoresIn(ev.id).catch(() => new Set())));
   const S = Object.fromEntries(scores.map((s) => [s.player_id, s]));
   const slotOf = Object.fromEntries(bks.map((b) => [b.player_id, b.slot]));
   const { hc, divs } = splitDivisions(bks, scores, P, R);
@@ -467,7 +501,7 @@ async function divisionsView(ev, root) {
         h('ul', {}, winners.map(([id, label]) => h('li', {}, `${label}: ${P[id].name}`)))) : null,
       ntpPicker];
   };
-  const wrap = h('div', {},
+  const wrap = h('div', {}, resultsHidden(ev) ? hiddenBanner() : null,
     h('div', { class: 'row spread' }, h('p', { class: 'muted', style: 'margin:0' }, `${scores.length} of ${bks.length} scores in${final ? ' · final' : ''}`),
       h('button', { class: 'ghost small', onclick: () => wrap.classList.toggle('present') }, 'Big screen')),
     h('p', { class: 'muted' }, 'This week the field is split into two equal divisions by the handicap played off, lowest handicaps in Division 1. ',
@@ -935,6 +969,25 @@ async function adminEvent(id) {
     try { await q(db.from('events').update({ team_game: gameSel.value }).eq('id', id)); toast(`Team game: ${teamGame(gameSel.value).name}`); route(); } catch (e) { fail(e); gameSel.value = ev.team_game || DEFAULT_GAME; }
   });
 
+  // --- hide or reveal results
+  async function setHidden(hide) {
+    if (!hide && !confirm('Reveal the results to everyone now?')) return;
+    try {
+      await q(db.from('events').update({ results_hidden: hide }).eq('id', id));
+      toast(hide ? 'Results hidden. Only you can see them.' : 'Results revealed to everyone! 🎉');
+      if (hide) route(); else location.hash = `#/e/${id}/results`;
+    } catch (e) {
+      fail(/results_hidden/.test(e?.message || '') ? new Error('Run hide-results.sql once in Supabase > SQL Editor first (see the README).') : e);
+    }
+  }
+  const hideSection = resultsHidden(ev)
+    ? h('div', { class: 'card hidden-results', style: 'text-align:left' },
+      h('div', { class: 'row spread' }, h('div', {}, h('strong', {}, '🤫 Results are hidden'),
+        h('div', { class: 'muted', style: 'font-size:.9rem' }, 'Players can still send scores but can\'t see anyone\'s. Only you can see the leaderboard.')),
+      h('button', { onclick: () => setHidden(false) }, '🎉 Reveal results')))
+    : h('div', { class: 'row', style: 'margin:10px 0' }, h('button', { class: 'ghost', onclick: () => setHidden(true) }, '🤫 Hide results from players'),
+      h('span', { class: 'muted', style: 'font-size:.9rem' }, 'Keep the winner a surprise until you reveal them.'));
+
   // --- start list
   function startList() {
     const lines = [`Sunshine 🌞 Tour – ${fmtDate(ev.event_date)} – ${ev.course}`];
@@ -1138,7 +1191,7 @@ async function adminEvent(id) {
       await q(db.from('results').upsert(rows, { onConflict: 'event_id,player_id' }));
       for (const r of rows) await q(db.from('players').update({ handicap: r.new_hcap }).eq('id', r.player_id));
       await q(db.from('events').update({ status: 'final' }).eq('id', id));
-      toast('Results final and handicaps updated'); location.hash = `#/e/${id}/results`;
+      toast(resultsHidden(ev) ? 'Results final and handicaps updated. They stay hidden until you reveal them.' : 'Results final and handicaps updated'); location.hash = `#/e/${id}/results`;
     } catch (e) { fail(e); }
   }
 
@@ -1165,6 +1218,7 @@ async function adminEvent(id) {
     h('div', { class: 'row', style: 'margin:10px 0' }, statusSel, h('button', { onclick: shareSignup }, 'Share sign-up link'), h('button', { class: 'ghost', onclick: share }, 'Share start list'),
       h('a', { class: 'btn ghost', href: `#/e/${id}` }, 'Players\' view')),
     h('div', { class: 'row' }, h('span', {}, 'Team game:'), gameSel),
+    hideSection,
     teeTimesSection,
     h('h2', {}, `Bookings (${bks.length})`),
     h('div', { class: 'row' }, addSel, addSlot, h('button', { class: 'small', onclick: addBooking }, 'Add')),

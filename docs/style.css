@@ -82,3 +82,6 @@ a.tile .big { font-size:2rem; }
 .welcome .caption { margin:8px 0 4px; color:var(--muted); font-weight:600; }
 .welcome h1 { margin:.4em 0 .6em; }
 .btn.whatsapp { background:#25d366; border-color:#25d366; }
+.card.hidden-results { text-align:center; border-color:var(--sun); background:#fffaf0; }
+.card.hidden-results .big { font-size:2.5rem; }
+.card.hidden-results h2 { margin:.2em 0; }
