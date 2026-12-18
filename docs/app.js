@@ -168,6 +168,30 @@ async function homePage() {
   );
 }
 
+// Photos shown at the top of an event page, keyed by event date. To add more, put the
+// pictures in docs/img/ and add an entry here.
+const EVENT_PHOTOS = {
+  '2026-12-23': {
+    title: '🏛️ Centurions',
+    photos: [
+      { src: 'img/centurions/ray-white-200.jpg', caption: 'Ray White: Double Centurion, 200 appearances' },
+      { src: 'img/centurions/steve-hunt-100.jpg', caption: 'Steve Hunt: Centurion, 100 appearances' },
+      { src: 'img/centurions/jim-dufosee-100.jpg', caption: 'Jim Dufosee: Centurion, 100 appearances' },
+    ],
+  },
+};
+
+function eventPhotos(ev) {
+  const set = EVENT_PHOTOS[ev.event_date];
+  if (!set) return null;
+  return h('section', { class: 'event-photos' },
+    set.title ? h('h2', {}, set.title) : null,
+    h('div', { class: 'photo-row' }, set.photos.map((p) =>
+      h('figure', {},
+        h('a', { href: p.src, target: '_blank', rel: 'noopener' }, h('img', { src: p.src, alt: p.caption, loading: 'lazy' })),
+        h('figcaption', {}, p.caption)))));
+}
+
 async function eventPage(id, tab = 'signup', playerId = null) {
   const ev = (await q(db.from('events').select('*').eq('id', id)))[0];
   if (!ev) return show(h('p', {}, 'Event not found.'));
@@ -176,7 +200,7 @@ async function eventPage(id, tab = 'signup', playerId = null) {
   const tabs = h('div', { class: 'tabs' },
     tabList.map(([k, label]) =>
       h('a', { href: `#/e/${id}/${k}`, class: k === tab ? 'on' : '' }, label)));
-  const head = [h('h1', {}, ev.title || 'Sunshine Tour'), h('div', { class: 'muted' }, `${fmtDate(ev.event_date)} · ${ev.course}`), ev.notes ? h('p', {}, ev.notes) : null, tabs];
+  const head = [h('h1', {}, ev.title || 'Sunshine Tour'), h('div', { class: 'muted' }, `${fmtDate(ev.event_date)} · ${ev.course}`), eventPhotos(ev), ev.notes ? h('p', {}, ev.notes) : null, tabs];
   const body = h('div');
   show(head, body);
   if (tab === 'signup') return signupView(ev, body);
