@@ -926,6 +926,58 @@ async function adminEvent(id) {
     try { await q(db.from('bookings').insert({ event_id: id, player_id: Number(addSel.value), slot: addSlot.value === '' ? null : Number(addSlot.value) })); route(); } catch (e) { fail(e); }
   }
 
+  // --- tee times: add one at the end of either tee, or take one away.
+  // Times are worked out from each booking's group number, so groups after a removed
+  // tee time move up one place and keep their players together.
+  const total = totalSlots(ev);
+  const inSlot = (s) => bks.filter((b) => b.slot === s);
+  async function shiftSlots(from, to, step) {
+    const order = Array.from({ length: to - from + 1 }, (_, i) => from + i);
+    if (step > 0) order.reverse();
+    for (const s of order) if (inSlot(s).length) await q(db.from('bookings').update({ slot: s + step }).eq('event_id', id).eq('slot', s));
+  }
+  async function addTeeTime(tenth) {
+    try {
+      if (tenth) {
+        await q(db.from('events').update({ groups_10: (ev.groups_10 || 0) + 1, first_tee_10: ev.first_tee_10 || ev.first_tee }).eq('id', id));
+      } else {
+        await shiftSlots(ev.groups, total - 1, 1); // 10th tee groups are numbered after the 1st tee ones
+        await q(db.from('events').update({ groups: ev.groups + 1 }).eq('id', id));
+      }
+      toast(`Tee time ${teeTime({ ...ev, groups: ev.groups + (tenth ? 0 : 1), groups_10: (ev.groups_10 || 0) + (tenth ? 1 : 0) }, tenth ? total : ev.groups)} added`);
+      route();
+    } catch (e) { fail(e); route(); }
+  }
+  async function removeTeeTime(s) {
+    if (total <= 1) return toast('An event needs at least one tee time');
+    const tenth = isTenth(ev, s);
+    const lastOnTee = tenth ? total - 1 : ev.groups - 1;
+    const names = inSlot(s).map((b) => P[b.player_id]?.name).filter(Boolean);
+    const moved = [];
+    for (let k = s + 1; k <= lastOnTee; k++) if (inSlot(k).length) moved.push(`${teeTime(ev, k)} → ${teeTime(ev, k - 1)}`);
+    const msg = [`Remove the ${teeLabel(ev, s)} tee time?`,
+      names.length ? `${names.join(', ')} will be moved to "Any time" for you to place.` : 'Nobody is booked in it.',
+      moved.length ? `Later groups on the ${teeName(ev, s)} tee move up one tee time with their players: ${moved.join(', ')}.` : ''].filter(Boolean).join('\n\n');
+    if (!confirm(msg)) return;
+    try {
+      if (names.length) await q(db.from('bookings').update({ slot: null }).eq('event_id', id).eq('slot', s));
+      await shiftSlots(s + 1, total - 1, -1);
+      await q(db.from('events').update(tenth ? { groups_10: ev.groups_10 - 1 } : { groups: ev.groups - 1 }).eq('id', id));
+      toast('Tee time removed'); route();
+    } catch (e) { fail(e); route(); }
+  }
+  const teeRows = Array.from({ length: total }, (_, s) => {
+    const n = inSlot(s).length;
+    return h('tr', {}, h('td', {}, teeLabel(ev, s)), h('td', {}, `Group ${LETTERS[s]}`), h('td', { class: 'muted' }, n ? `${n} booked` : 'empty'),
+      h('td', {}, h('button', { class: 'danger small', onclick: () => removeTeeTime(s) }, 'Remove')));
+  });
+  const teeTimesSection = [
+    h('h2', {}, `Tee times (${total})`),
+    h('div', { class: 'row' }, h('button', { class: 'small', onclick: () => addTeeTime(false) }, '+ Add a 1st tee time'),
+      h('button', { class: 'ghost small', onclick: () => addTeeTime(true) }, '+ Add a 10th tee time')),
+    h('table', { style: 'margin-top:8px' }, h('tbody', {}, teeRows)),
+  ];
+
   // --- results and handicaps
   const recentTotals = (pid) => allScores.filter((s) => s.player_id === pid && s.events)
     .sort((a, b) => b.events.event_date.localeCompare(a.events.event_date)).map((s) => s.total);
@@ -1001,6 +1053,7 @@ async function adminEvent(id) {
     h('div', { class: 'row', style: 'margin:10px 0' }, statusSel, h('button', { onclick: shareSignup }, 'Share sign-up link'), h('button', { class: 'ghost', onclick: share }, 'Share start list'),
       h('a', { class: 'btn ghost', href: `#/e/${id}` }, 'Players\' view')),
     h('div', { class: 'row' }, h('span', {}, 'Team game:'), gameSel),
+    teeTimesSection,
     h('h2', {}, `Bookings (${bks.length})`),
     h('div', { class: 'row' }, addSel, addSlot, h('button', { class: 'small', onclick: addBooking }, 'Add')),
     h('table', { style: 'margin-top:8px' }, h('tbody', {}, bookingRows)),
