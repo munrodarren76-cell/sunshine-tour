@@ -1,12 +1,14 @@
 :root { --green:#1f6b3a; --green-l:#e7f3ea; --sun:#f5b301; --ink:#1d2320; --muted:#66706a; --line:#dde3df; --bg:#f7f8f6; --red:#b3261e; }
 * { box-sizing: border-box; }
 body { margin:0; font:16px/1.45 system-ui,-apple-system,"Segoe UI",Roboto,sans-serif; color:var(--ink); background:var(--bg); }
-.top { background:var(--green); color:#fff; padding:10px 14px; display:flex; flex-wrap:wrap; gap:6px 16px; align-items:center; justify-content:space-between; position:sticky; top:0; z-index:5; }
+.top { background:var(--green); color:#fff; padding:10px max(14px, calc((100% - 900px) / 2 + 14px)); display:flex; flex-wrap:wrap; gap:6px 16px; align-items:center; justify-content:space-between; position:sticky; top:0; z-index:5; }
 .top a { color:#fff; text-decoration:none; }
 .brand { font-weight:800; font-size:2.2rem; letter-spacing:.01em; line-height:1.15; }
-.brand .club { font-weight:600; font-size:1rem; opacity:.9; margin-left:4px; white-space:nowrap; }
+.brand .club { display:block; font-weight:600; font-size:1.15rem; opacity:.9; margin-top:2px; white-space:nowrap; }
+.brand .dash { display:none; }
 .top nav { flex-basis:100%; }
-@media (max-width:600px) { .brand { font-size:1.9rem; } .brand .club { display:block; font-size:1rem; margin:2px 0 0; } .brand .dash { display:none; } }
+@media (max-width:600px) { .brand { font-size:1.9rem; } .brand .club { font-size:1rem; } }
+@media (min-width:601px) { .top nav { font-size:1rem; gap:4px 16px; margin-top:4px; } }
 nav { display:flex; flex-wrap:wrap; gap:4px 14px; font-size:.95rem; }
 nav a { opacity:.9; }
 main { max-width:900px; margin:0 auto; padding:14px; }
