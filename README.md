@@ -45,8 +45,9 @@ In Google Sites: Insert > Embed > By URL, paste the app's address (for example `
 
 ## Divisions and prizes (23 Dec 2026)
 
-Events listed in `DIVISION_DATES` in `docs/app.js` get a Divisions tab: the field split into two equal halves by handicap, each with its own leaderboard and prizes (1st to 4th, a booby for last, and nearest the pin on every par 3). A player can win a place and a nearest the pin, but only one nearest the pin. Equal points go to countback (back 9, 6, 3, then the 18th). The organiser picks the nearest-the-pin winners on that tab when logged in. To switch this on, run this once in Supabase > SQL Editor:
+Events listed in `DIVISION_DATES` in `docs/app.js` get a Divisions tab: the field split into two equal halves by handicap, each with its own leaderboard and prizes (1st to 4th, a booby for last, and nearest the pin on every par 3). A player can win a place and a nearest the pin, but only one nearest the pin. Equal points go to countback (back 9, 6, 3, then the 18th). Players enter their distance from the pin on each par 3 with their score, and the tab shows the nearest three in each division on each hole. Nearest-the-pin prizes go hole by hole in order, and a player who already has one is skipped for the next nearest. The organiser can change any hole's winner on that tab when logged in. To switch this on, run this once in Supabase > SQL Editor:
 
 ```sql
 alter table events add column if not exists ntp jsonb not null default '{}';
+alter table scores add column if not exists pin jsonb;
 ```
