@@ -3,10 +3,10 @@
 body { margin:0; font:16px/1.45 system-ui,-apple-system,"Segoe UI",Roboto,sans-serif; color:var(--ink); background:var(--bg); }
 .top { background:var(--green); color:#fff; padding:10px 14px; display:flex; flex-wrap:wrap; gap:6px 16px; align-items:center; justify-content:space-between; position:sticky; top:0; z-index:5; }
 .top a { color:#fff; text-decoration:none; }
-.brand { font-weight:800; font-size:1.6rem; letter-spacing:.01em; line-height:1.15; }
+.brand { font-weight:800; font-size:2.2rem; letter-spacing:.01em; line-height:1.15; }
 .brand .club { font-weight:600; font-size:1rem; opacity:.9; margin-left:4px; white-space:nowrap; }
 .top nav { flex-basis:100%; }
-@media (max-width:600px) { .brand { font-size:1.3rem; } .brand .club { font-size:.85rem; margin-left:2px; } }
+@media (max-width:600px) { .brand { font-size:1.9rem; } .brand .club { display:block; font-size:1rem; margin:2px 0 0; } .brand .dash { display:none; } }
 nav { display:flex; flex-wrap:wrap; gap:4px 14px; font-size:.95rem; }
 nav a { opacity:.9; }
 main { max-width:900px; margin:0 auto; padding:14px; }
