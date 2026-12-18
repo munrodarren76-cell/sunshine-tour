@@ -2,6 +2,7 @@ import { createClient } from 'https://cdn.jsdelivr.net/npm/@supabase/supabase-js
 import { SUPABASE_URL, SUPABASE_ANON_KEY } from './config.js';
 import { newHandicap, extraRule, formatHandicap } from './handicap.js';
 import { TEAM_GAMES, DEFAULT_GAME, teamGame, teamScore, ghostCard } from './teamgames.js';
+import { HONOURS, REPORTS, RYDER_STATS_SHEET, RYDER_CUP, SUMMER_TOURS, GALLERY, SPREADSHEETS, sheet, drive } from './archive.js';
 
 const db = createClient(SUPABASE_URL, SUPABASE_ANON_KEY);
 const app = document.getElementById('app');
@@ -1088,6 +1089,55 @@ async function adminPlayers() {
     }))));
 }
 
+// ---------- Hall of Fame and club history (moved from the old Google Site) ----------
+const ext = (href, text) => h('a', { href, target: '_blank', rel: 'noopener' }, text);
+function writeUp(text) {
+  return text.split(/\n\s*\n/).map((para) => h('p', {}, para.split('\n').flatMap((line, i) => [
+    i ? h('br') : null,
+    ...line.split(/(https?:\/\/\S+)/).map((bit, j) => (j % 2 ? ext(bit, bit) : bit)),
+  ])));
+}
+function clubPage(tab = 'honours', item) {
+  const tabs = [['honours', 'Honours'], ['ryder', 'Ryder Cup'], ['tour', 'Summer Tour'], ['gallery', 'Gallery'], ['sheets', 'Old sheets']];
+  const nav = h('div', { class: 'tabs wrap' }, tabs.map(([k, t]) => h('a', { href: `#/club/${k}`, class: k === tab ? 'on' : '' }, t)));
+  const honourTable = (title, rows, venue) => h('div', { class: 'card' }, h('h2', {}, title),
+    h('table', {}, h('tbody', {}, rows.map(([y, who, where]) => h('tr', {}, h('td', { class: 'num', style: 'width:4em' }, y), h('td', {}, who), venue ? h('td', { class: 'muted' }, where) : null)))));
+  let body;
+  if (tab === 'ryder' && item) {
+    const r = RYDER_CUP.find((x) => x.id === item);
+    if (!r) { location.hash = '#/club/ryder'; return; }
+    body = [h('p', {}, h('a', { href: '#/club/ryder' }, '← All Ryder Cup events')), h('h2', {}, `SST Ryder Cup ${r.title}`),
+      r.sheet ? h('p', {}, ext(sheet(r.sheet), 'Open the scoring spreadsheet')) : null,
+      h('div', { class: 'card writeup' }, writeUp(r.text)),
+      r.photos.map((src) => h('a', { href: src, target: '_blank' }, h('img', { src, class: 'photo', loading: 'lazy', alt: `${r.title} photo` })))];
+  } else if (tab === 'ryder') {
+    body = [h('p', {}, ext(sheet(RYDER_STATS_SHEET), 'All Time SST Ryder Cup Statistics (spreadsheet)')),
+      h('div', { class: 'holegrid' }, RYDER_CUP.map((r) => h('a', { href: `#/club/ryder/${r.id}`, class: 'card tile' },
+        h('img', { src: r.photos[0], loading: 'lazy', alt: '' }), h('strong', {}, r.title))))];
+  } else if (tab === 'tour' && item) {
+    const t = SUMMER_TOURS.find((x) => x.id === item);
+    if (!t) { location.hash = '#/club/tour'; return; }
+    body = [h('p', {}, h('a', { href: '#/club/tour' }, '← All Summer Tours')), h('h2', {}, t.title),
+      h('p', {}, ext(sheet(t.sheet), 'Open the scoresheet')), t.text ? h('div', { class: 'card writeup' }, writeUp(t.text)) : null];
+  } else if (tab === 'tour') {
+    body = [h('table', {}, h('tbody', {}, SUMMER_TOURS.map((t) => h('tr', {}, h('td', {}, t.text ? h('a', { href: `#/club/tour/${t.id}` }, t.title) : t.title),
+      h('td', {}, ext(sheet(t.sheet), 'Scoresheet')), h('td', {}, t.text ? h('a', { href: `#/club/tour/${t.id}` }, 'Write-up') : ''))))),
+      honourTable('Summer Tour winners', HONOURS.summer, true)];
+  } else if (tab === 'gallery') {
+    body = [h('p', { class: 'muted' }, 'Photo albums from the end-of-season dinners. They open in Google Photos.'),
+      h('div', { class: 'holegrid' }, GALLERY.map(([t, href]) => h('a', { href, target: '_blank', rel: 'noopener', class: 'card tile' }, h('span', { class: 'big' }, '📸'), h('strong', {}, t))))];
+  } else if (tab === 'sheets') {
+    body = [h('p', { class: 'muted' }, 'The traditional handicap and earnings spreadsheets, season by season. They open in Google Drive.'),
+      h('table', {}, h('tbody', {}, SPREADSHEETS.map(([y, id]) => h('tr', {}, h('td', {}, String(y)), h('td', {}, ext(drive(id), 'Open')))))) ];
+  } else {
+    body = [h('div', { class: 'card' }, h('h2', {}, 'Season reports'), REPORTS.map((r) => h('p', {}, ext(drive(r.file), r.title)))),
+      honourTable("Road to 'Bramshaw' champions", HONOURS.bramshaw),
+      honourTable('Leading money winners', HONOURS.money),
+      honourTable('Summer Tour winners', HONOURS.summer, true)];
+  }
+  show(h('h1', {}, 'Hall of Fame'), nav, body);
+}
+
 // ---------- router ----------
 async function route() {
   const parts = location.hash.replace(/^#\/?/, '').split('/');
@@ -1099,6 +1149,7 @@ async function route() {
     else if (parts[0] === 'appearances') await appearancesPage();
     else if (parts[0] === 'history') await historyPage(parts[1]);
     else if (parts[0] === 'holes') await holesPage(parts[1] || 'best');
+    else if (parts[0] === 'club') clubPage(parts[1], parts[2]);
     else if (parts[0] === 'admin') await adminPage(parts[1], parts[2]);
     else await homePage();
   } catch (e) {
