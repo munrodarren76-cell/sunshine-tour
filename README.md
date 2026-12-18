@@ -42,3 +42,11 @@ Rounds before 3 September 2020 have totals only. Rounds from then on have points
 ## Putting the app on the Google Site
 
 In Google Sites: Insert > Embed > By URL, paste the app's address (for example `https://munrodarren76-cell.github.io/sunshine-tour/#/history`), choose "Whole page", then Insert and drag it to full width. Each page of the app has its own address, so a Site page can open straight onto Results, Player history or Course stats.
+
+## Divisions and prizes (23 Dec 2026)
+
+Events listed in `DIVISION_DATES` in `docs/app.js` get a Divisions tab: the field split into two equal halves by handicap, each with its own leaderboard and prizes (1st to 4th, a booby for last, and nearest the pin on every par 3). Nobody wins more than one prize: nearest-the-pin winners keep that prize, and places pass to the next player down. Equal points go to countback (back 9, 6, 3, then the 18th). The organiser picks the nearest-the-pin winners on that tab when logged in. To switch this on, run this once in Supabase > SQL Editor:
+
+```sql
+alter table events add column if not exists ntp jsonb not null default '{}';
+```
