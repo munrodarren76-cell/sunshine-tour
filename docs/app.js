@@ -47,6 +47,8 @@ function teeTime(ev, slot) {
 // Slots in tee-time order: earliest first, and at the same time the 1st tee before the 10th.
 const slotsInTeeOrder = (ev) => Array.from({ length: totalSlots(ev) }, (_, s) => s)
   .sort((a, b) => teeTime(ev, a).localeCompare(teeTime(ev, b)) || isTenth(ev, a) - isTenth(ev, b) || a - b);
+// Group letters follow tee-time order, so A is the first group out.
+const groupLetter = (ev, slot) => LETTERS[slotsInTeeOrder(ev).indexOf(slot)] || '';
 function fmtDate(d) {
   return new Date(d + 'T12:00:00').toLocaleDateString('en-GB', { weekday: 'short', day: 'numeric', month: 'short', year: 'numeric' });
 }
@@ -220,7 +222,7 @@ async function signupView(ev, root) {
         ? h('div', { class: 'seat free', onclick: () => choose(s) }, 'Free – tap to book')
         : h('div', { class: 'seat muted' }, 'Free'));
     }
-    slots.push(h('div', { class: 'slot' }, h('h3', {}, h('span', {}, `${teeTime(ev, s)} off the ${teeName(ev, s)}`), h('span', { class: 'muted' }, `Group ${LETTERS[s]}`)), seats));
+    slots.push(h('div', { class: 'slot' }, h('h3', {}, h('span', {}, `${teeTime(ev, s)} off the ${teeName(ev, s)}`), h('span', { class: 'muted' }, `Group ${groupLetter(ev, s)}`)), seats));
   }
   const anyTime = bks.filter((b) => b.slot == null);
   const game = teamGame(ev.team_game);
@@ -293,13 +295,13 @@ async function resultsView(ev, root) {
     if (s.total !== last) { pos = i + 1; last = s.total; }
     const r = R[s.player_id];
     return h('tr', {}, h('td', { class: 'num' }, pos), h('td', {}, P[s.player_id]?.name, r?.team_win ? ' 🏆' : ''),
-      h('td', {}, slotOf[s.player_id] != null ? LETTERS[slotOf[s.player_id]] : ''), h('td', { class: 'num' }, s.total),
+      h('td', {}, slotOf[s.player_id] != null ? groupLetter(ev, slotOf[s.player_id]) : ''), h('td', { class: 'num' }, s.total),
       final ? h('td', { class: 'num' }, r ? `${formatHandicap(r.prev_hcap)} → ${formatHandicap(r.new_hcap)}` : '') : null,
       final ? h('td', { class: 'num' }, r && (r.earnings || r.skins) ? [r.earnings ? r.earnings : '', r.skins ? ` (${r.skins} skin${r.skins > 1 ? 's' : ''})` : ''] : '') : null);
   });
   // Team game
   const { game, list: teams, missing } = teamStandings(ev, bks, scores, cards);
-  const teamName = (t) => `Group ${LETTERS[t.slot]} (${teeLabel(ev, t.slot)})`;
+  const teamName = (t) => `Group ${groupLetter(ev, t.slot)} (${teeLabel(ev, t.slot)})`;
   const groupRows = teams.map((t, i) => h('tr', {}, h('td', { class: 'num' }, i + 1),
     h('td', {}, teamName(t), results.some((r) => r.team_win && slotOf[r.player_id] === t.slot) ? ' 🏆' : '',
       h('div', { class: 'muted', style: 'font-size:.85rem' }, t.scores.map((s) => P[s.player_id]?.name).join(', '))),
@@ -309,7 +311,7 @@ async function resultsView(ev, root) {
   const holeTable = teams.length ? h('details', { style: 'margin-top:8px' }, h('summary', {}, 'Team scores hole by hole'),
     h('div', { class: 'scroll', style: 'overflow-x:auto' }, h('table', { class: 'cards' },
       h('thead', {}, h('tr', {}, h('th', {}, 'Group'), Array.from({ length: 18 }, (_, i) => h('th', { class: 'num' }, i + 1)), h('th', { class: 'num' }, 'Total'))),
-      h('tbody', {}, teams.map((t) => h('tr', {}, h('td', {}, LETTERS[t.slot]), t.holes.map((x) => h('td', { class: 'num' }, x)), h('td', { class: 'num' }, h('strong', {}, t.total)))))))) : null;
+      h('tbody', {}, teams.map((t) => h('tr', {}, h('td', {}, groupLetter(ev, t.slot)), t.holes.map((x) => h('td', { class: 'num' }, x)), h('td', { class: 'num' }, h('strong', {}, t.total)))))))) : null;
   const wrap = h('div', {},
     h('div', { class: 'row spread' }, h('p', { class: 'muted', style: 'margin:0' }, `${scores.length} of ${bks.length} scores in${final ? ' · final' : ''}`),
       h('button', { class: 'ghost small', onclick: () => wrap.classList.toggle('present') }, 'Big screen')),
@@ -720,7 +722,7 @@ async function exportScores() {
     const head = ['Date', 'Name', 'Team', 'Tee time', 'Course', ...Array.from({ length: 18 }, (_, i) => String(i + 1)), 'Total', 'Previous Hcap', 'New HCap', 'Earnings', 'Skins', 'Team Win', 'Event', 'Note'];
     const rows = scores.map((s) => {
       const ev = E[s.event_id]; const b = B[s.event_id + ':' + s.player_id]; const r = R[s.event_id + ':' + s.player_id];
-      return [ev?.event_date, P[s.player_id]?.name, b?.slot != null ? LETTERS[b.slot] : '', b?.slot != null ? teeLabel(ev, b.slot) : '', ev?.course, ...s.holes, s.total,
+      return [ev?.event_date, P[s.player_id]?.name, ev && b?.slot != null ? groupLetter(ev, b.slot) : '', b?.slot != null ? teeLabel(ev, b.slot) : '', ev?.course, ...s.holes, s.total,
         r?.prev_hcap ?? '', r?.new_hcap ?? '', r ? r.earnings : '', r ? r.skins : '', r ? (r.team_win ? 1 : 0) : '', ev?.title || '', r?.note || ''];
     }).sort((a, b) => String(a[0]).localeCompare(String(b[0])) || String(a[1]).localeCompare(String(b[1])));
     downloadCsv(`sunshine-tour-scores-${today()}.csv`, [head, ...rows]);
@@ -775,7 +777,7 @@ async function adminEvent(id) {
     const lines = [`Sunshine 🌞 Tour – ${fmtDate(ev.event_date)} – ${ev.course}`];
     for (const s of slotsInTeeOrder(ev)) {
       const names = bks.filter((b) => b.slot === s).map((b) => P[b.player_id]?.name);
-      if (names.length) lines.push(`${teeLabel(ev, s)} (${LETTERS[s]}): ${names.join(', ')}`);
+      if (names.length) lines.push(`${teeLabel(ev, s)} (${groupLetter(ev, s)}): ${names.join(', ')}`);
     }
     const any = bks.filter((b) => b.slot == null).map((b) => P[b.player_id]?.name);
     if (any.length) lines.push(`Still to place: ${any.join(', ')}`);
@@ -856,7 +858,7 @@ async function adminEvent(id) {
 
   // --- bookings: move, add, remove
   const slotOptions = (cur) => [h('option', { value: '', selected: cur == null }, 'Any time'),
-    ...slotsInTeeOrder(ev).map((s) => h('option', { value: s, selected: cur === s }, `${teeLabel(ev, s)} ${LETTERS[s]} (${bks.filter((b) => b.slot === s).length})`))];
+    ...slotsInTeeOrder(ev).map((s) => h('option', { value: s, selected: cur === s }, `${teeLabel(ev, s)} ${groupLetter(ev, s)} (${bks.filter((b) => b.slot === s).length})`))];
   const bookingRows = [...bks].sort((a, b) => (a.slot ?? 99) - (b.slot ?? 99) || (P[a.player_id]?.name || '').localeCompare(P[b.player_id]?.name || '')).map((b) => {
     const sel = h('select', {}, slotOptions(b.slot));
     sel.addEventListener('change', async () => {
@@ -884,7 +886,7 @@ async function adminEvent(id) {
     [...new Set(bks.filter((b) => b.slot != null).map((b) => b.slot))].sort((a, b) => a - b).map((s) => {
       const t = standings.list.find((x) => x.slot === s);
       return h('option', { value: s, selected: results.some((r) => r.team_win) ? results.some((r) => r.team_win && slotOf[r.player_id] === s) : leader === s },
-        `Group ${LETTERS[s]} (${teeLabel(ev, s)})${t ? ` – ${t.total}` : ''}`);
+        `Group ${groupLetter(ev, s)} (${teeLabel(ev, s)})${t ? ` – ${t.total}` : ''}`);
     }));
   const lines = [...scores].sort((a, b) => b.total - a.total).map((s) => {
     const p = P[s.player_id]; const r = R[s.player_id];

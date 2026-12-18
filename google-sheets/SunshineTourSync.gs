@@ -48,6 +48,13 @@ function writeSheet_(name, rows) {
   sh.setFrozenRows(1);
 }
 
+// Group letters follow tee-time order (1st tee before 10th at the same time), as in the app.
+function letter_(ev, slot) {
+  const n = ev.groups + (ev.groups_10 || 0);
+  const order = Array.from({ length: n }, (_, s) => s).sort((a, b) =>
+    teeLabel_(ev, a).slice(0, 5).localeCompare(teeLabel_(ev, b).slice(0, 5)) || (a >= ev.groups) - (b >= ev.groups) || a - b);
+  return 'ABCDEFGHIJKLMNOPQRSTUVWXYZ'.charAt(order.indexOf(slot));
+}
 function teeLabel_(ev, slot) {
   const tenth = slot >= ev.groups;
   const [h, m] = ((tenth && ev.first_tee_10) || ev.first_tee).split(':').map(Number);
@@ -68,14 +75,13 @@ function refresh() {
   const E = {}; events.forEach((e) => (E[e.id] = e));
   const B = {}; bookings.forEach((b) => (B[b.event_id + ':' + b.player_id] = b));
   const R = {}; results.forEach((r) => (R[r.event_id + ':' + r.player_id] = r));
-  const letters = 'ABCDEFGHIJKLMNOPQRSTUVWXYZ';
 
   const head = ['Date', 'Name', 'Team', 'Tee time', 'Course'];
   for (let i = 1; i <= 18; i++) head.push(String(i));
   head.push('Total', 'Previous Hcap', 'New HCap', 'Earnings', 'Skins', 'Team Win', 'Event', 'Note');
   const data = scores.map((s) => {
     const ev = E[s.event_id], b = B[s.event_id + ':' + s.player_id], r = R[s.event_id + ':' + s.player_id];
-    return [new Date(ev.event_date + 'T12:00:00'), P[s.player_id] ? P[s.player_id].name : '', b && b.slot != null ? letters[b.slot] : '',
+    return [new Date(ev.event_date + 'T12:00:00'), P[s.player_id] ? P[s.player_id].name : '', b && b.slot != null ? letter_(ev, b.slot) : '',
       b && b.slot != null ? teeLabel_(ev, b.slot) : '', ev.course, ...s.holes, s.total,
       r ? r.prev_hcap : '', r ? r.new_hcap : '', r ? Number(r.earnings) : '', r ? r.skins : '', r ? (r.team_win ? 1 : 0) : '', ev.title || '', r && r.note ? r.note : ''];
   }).sort((a, b) => a[0] - b[0] || String(a[1]).localeCompare(String(b[1])));
