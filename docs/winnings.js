@@ -137,6 +137,14 @@ export function holesLeft(order) {
 // Another hole can be drawn while there are holes still to play for, or money still unwon.
 export const canDraw = (order, carry) => order.length < 18 || carry > 0;
 
+// All 18 holes in a random order, for pre-drawing before the event.
+export function shuffledHoles() {
+  const holes = Array.from({ length: 18 }, (_, i) => i + 1);
+  const r = new Uint32Array(18); crypto.getRandomValues(r);
+  for (let i = 17; i > 0; i--) { const j = r[i] % (i + 1); [holes[i], holes[j]] = [holes[j], holes[i]]; }
+  return holes;
+}
+
 // A random hole that hasn't been drawn yet in this round.
 export function randomHole(order) {
   const left = holesLeft(order);

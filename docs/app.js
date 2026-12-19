@@ -2,7 +2,7 @@ import { createClient } from 'https://cdn.jsdelivr.net/npm/@supabase/supabase-js
 import { SUPABASE_URL, SUPABASE_ANON_KEY } from './config.js';
 import { newHandicap, extraRule, formatHandicap } from './handicap.js';
 import { TEAM_GAMES, DEFAULT_GAME, teamGame, teamScore, ghostCard } from './teamgames.js';
-import { TEAM_PRIZE, paysheet, sharePrizes, playSkins, randomHole, holesLeft, canDraw } from './winnings.js';
+import { TEAM_PRIZE, paysheet, sharePrizes, playSkins, randomHole, holesLeft, canDraw, shuffledHoles } from './winnings.js';
 import { HONOURS, REPORTS, RYDER_STATS_SHEET, RYDER_CUP, SUMMER_TOURS, GALLERY, SPREADSHEETS, sheet, drive } from './archive.js';
 
 const db = createClient(SUPABASE_URL, SUPABASE_ANON_KEY);
@@ -1323,6 +1323,16 @@ async function winningsPage(id, print = false) {
   const leader = first && (!second || second.total < first.total) ? first.slot : null;
   const savedWin = results.find((r) => r.team_win);
   st.team = saved.team ?? (savedWin ? slotOf[savedWin.player_id] : leader) ?? null;
+  // The pre-drawn order of the 18 skins holes. Kept in its own table that only the organiser can
+  // read, so players can't see which holes count, and drawing it doesn't lock their cards.
+  let plan = null, planReady = true;
+  try { plan = (await q(db.from('skins_plans').select('holes').eq('event_id', id)))[0]?.holes || null; } catch { planReady = false; }
+  async function savePlan(holes) {
+    try { await q(db.from('skins_plans').upsert({ event_id: id, holes }, { onConflict: 'event_id' })); plan = holes; toast('18 holes drawn. Only you can see them.'); render(); }
+    catch (e) { fail(/skins_plans/.test(e?.message || '') ? new Error('Run skins-plan.sql once in Supabase > SQL Editor first (see the README).') : e); }
+  }
+  // Pre-drawn holes not played yet, in order.
+  const planLeft = () => (plan || []).filter((x) => !st.order.slice(0, 18).includes(x));
 
   async function keep() {
     try { await q(db.from('events').update({ winnings: { ...st } }).eq('id', id)); } catch (e) { fail(needsWinningsSql(e)); }
@@ -1367,10 +1377,11 @@ async function winningsPage(id, print = false) {
   teamSel.addEventListener('change', () => { st.team = teamSel.value === '' ? null : Number(teamSel.value); render(); });
 
   // --- skins draw
-  async function draw(hole) {
-    if (hole == null || !holesLeft(st.order).includes(hole) || !canDraw(st.order, calc().skins.carry)) return;
+  async function draw(...holes) {
+    holes = holes.filter((x) => x != null);
+    if (!holes.length || !canDraw(st.order, calc().skins.carry) || holes.some((x) => !holesLeft([...st.order, ...holes.slice(0, holes.indexOf(x))]).includes(x))) return;
     if (!st.order.length && !confirm(`Start the skins draw? Players won't be able to send or change their cards after this (you still can). ${scores.length} cards are in.`)) return;
-    st.order.push(hole); await keep(); render();
+    st.order.push(...holes); await keep(); render();
   }
   const callSel = h('select', {});
   function skinsSection(skins) {
@@ -1393,11 +1404,22 @@ async function winningsPage(id, print = false) {
         d.winner && !d.manual ? h('span', { class: 'muted' }, ` (${d.best} pts)`) : null),
       h('td', {}, pick(d))));
     const done = !canDraw(st.order, skins.carry);
+    const ahead = st.order.length < 18 ? planLeft() : [];
+    const planBox = st.order.length >= 18 || !planReady && !st.order.length ? null
+      : !plan ? (!st.order.length ? h('div', { class: 'card' }, h('p', { style: 'margin-top:0' }, 'Pre-draw the 18 holes now to save time on the evening. Only you can see the order, players\' cards stay open, and it shows on the printable sheet.'),
+        h('button', { onclick: () => savePlan(shuffledHoles()) }, '🎲 Pre-draw all 18 holes')) : null)
+      : h('div', { class: 'card' },
+        h('p', { style: 'margin-top:0' }, h('strong', {}, 'Pre-drawn order: '), plan.join(', '), h('span', { class: 'muted' }, ' (only you can see this)')),
+        ahead.length ? h('div', { class: 'row' },
+          h('button', { onclick: () => draw(...ahead) }, st.order.length ? `Reveal the other ${ahead.length} holes` : 'Reveal all 18 holes'),
+          h('button', { class: 'ghost', onclick: () => draw(ahead[0]) }, 'Reveal the next hole')) : null,
+        !st.order.length ? h('button', { class: 'ghost small', style: 'margin-top:8px', onclick: () => { if (confirm('Throw away this order and draw 18 new holes?')) savePlan(shuffledHoles()); } }, 'Draw a new order') : null);
     fill(skinsBox,
       h('p', { class: 'muted', style: 'margin-top:0' }, potText(skins.values)),
+      planBox,
       headline,
       !done ? h('div', { class: 'row' },
-        h('button', { onclick: () => draw(randomHole(st.order)) }, '🎲 Draw a hole'),
+        h('button', { class: ahead.length ? 'ghost' : null, onclick: () => draw(randomHole(st.order)) }, ahead.length ? 'Draw a random hole instead' : '🎲 Draw a hole'),
         h('span', { class: 'muted' }, 'or'), callSel, h('button', { class: 'ghost small', onclick: () => draw(callSel.value ? Number(callSel.value) : null) }, 'Add')) : null,
       st.order.length >= 18 && skins.carry ? h('p', { class: 'flag' }, `£${skins.carry} still to be won. Keep drawing holes until someone has the only top score.`) : null,
       rows.length ? [
@@ -1486,8 +1508,9 @@ async function winningsPage(id, print = false) {
     const blank = (n) => Array.from({ length: n }, () => h('td', {}, ''));
     const drawRows = skins.values.map((v, i) => {
       const d = skins.draws[i];
+      const planned = !d && st.order.length < 18 ? planLeft()[i - st.order.length] : null;
       return h('tr', {}, h('td', { class: 'num' }, i + 1), h('td', { class: 'num' }, `£${v}`),
-        d ? [h('td', { class: 'num' }, d.hole), h('td', { class: 'num' }, d.best), h('td', {}, d.winner ? name(d.winner) : 'Rolls on'), h('td', { class: 'num' }, d.winner ? `£${d.pot}` : '')] : blank(4));
+        !d && planned ? [h('td', { class: 'num' }, planned), ...blank(3)] : d ? [h('td', { class: 'num' }, d.hole), h('td', { class: 'num' }, d.best), h('td', {}, d.winner ? name(d.winner) : 'Rolls on'), h('td', { class: 'num' }, d.winner ? `£${d.pot}` : '')] : blank(4));
     });
     const extra = skins.draws.slice(18).map((d, i) => h('tr', {}, h('td', { class: 'num' }, `+${i + 1}`), h('td', { class: 'num' }, '£0'),
       h('td', { class: 'num' }, d.hole), h('td', { class: 'num' }, d.best), h('td', {}, d.winner ? name(d.winner) : 'Rolls on'), h('td', { class: 'num' }, d.winner ? `£${d.pot}` : '')));

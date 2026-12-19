@@ -68,6 +68,8 @@ On the organiser's event page, "💷 Winnings and skins" opens the winnings page
 
 The draw is saved after every hole, so you can close the page and carry on.
 
+To save time on the evening, press "🎲 Pre-draw all 18 holes" beforehand: each event gets its own random order. Only you can see it (it's kept in the `skins_plans` table, which players can't read), players can still send their cards, and the holes show on the printable sheet. At the event, "Reveal all 18 holes" plays the whole draw at once, or "Reveal the next hole" goes one at a time. Run `skins-plan.sql` once in Supabase > SQL Editor to switch this on.
+
 "🖨 Printable sheet" on the winnings page gives a one-page A4 sheet laid out like the old Skins Payout tab: the money for each of the 18 draws, every group with its tee time and players for the team game, and the prize places from the paysheet. Whatever the app already knows (holes drawn, winners, team scores, prize winners) is filled in, and the rest is left blank to write on, so you can print it before the event and check your paper against the app afterwards.
 
 Only the organiser can change any of this. The database lets players write only bookings and their own cards, never events or results, and once the first skins hole is drawn players can't send or change a card either, so nobody can alter a score to win a skin. The organiser can still correct any card from the event page.
