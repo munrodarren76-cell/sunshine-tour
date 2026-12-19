@@ -1,14 +1,74 @@
 // Event winnings: team game, individual prizes and skins.
 // Pure sums only, so the rules are easy to check and change in one place.
 
-// Every player in the winning team game group gets this much.
+// The paysheet (Sunshine Tour Paysheet.xlsx): how the £3 a head is shared out, by the number
+// of players and the size of the winning team (4-ball, 3-ball or 2-ball). Each list is
+// [team game pot, 1st, 2nd, 3rd, ...]. The skins get £1 a head on top (see skinValues).
+// The team pot is shared equally by the winning group, so £12 for a 4-ball is £3 each.
+export const PAYSHEET = {
+  5: { 3: [6, 3, 1], 2: [4, 4, 2] },
+  6: { 3: [6, 4, 2] },
+  7: { 4: [8, 4, 2], 3: [6, 5, 3] },
+  8: { 4: [8, 5, 3] },
+  9: { 3: [9, 6, 3] },
+  10: { 4: [12, 5, 3], 3: [9, 6, 4, 1] },
+  11: { 4: [12, 5, 3, 2], 3: [9, 7, 4, 2] },
+  12: { 4: [12, 6, 4, 2], 3: [9, 7, 5, 3] },
+  13: { 4: [12, 7, 5, 2], 3: [9, 8, 6, 3] },
+  14: { 4: [12, 8, 5, 3], 3: [9, 9, 6, 4] },
+  15: { 4: [12, 9, 6, 3], 3: [9, 10, 7, 4] },
+  16: { 4: [12, 9, 7, 4], 3: [9, 10, 8, 5] },
+  17: { 4: [12, 10, 7, 5], 3: [9, 11, 8, 6] },
+  18: { 4: [12, 10, 7, 5, 2], 3: [9, 10, 8, 6, 3] },
+  19: { 4: [12, 10, 8, 5, 3], 3: [9, 11, 8, 6, 4] },
+  20: { 4: [12, 10, 8, 6, 4], 3: [9, 11, 9, 7, 4] },
+  21: { 4: [12, 11, 9, 6, 4], 3: [9, 11, 9, 7, 6] },
+  22: { 4: [12, 11, 9, 7, 5], 3: [9, 12, 10, 8, 5] },
+  23: { 4: [12, 12, 10, 7, 5], 3: [9, 12, 10, 7, 5, 3] },
+  24: { 4: [12, 12, 10, 7, 5, 2], 3: [9, 12, 10, 8, 6, 3] },
+  25: { 4: [12, 12, 10, 8, 5, 3], 3: [9, 13, 11, 8, 6, 3] },
+  26: { 4: [12, 13, 10, 8, 6, 3], 3: [9, 13, 11, 9, 6, 4] },
+  27: { 4: [12, 13, 11, 8, 6, 4], 3: [9, 14, 12, 9, 6, 4] },
+  28: { 4: [12, 14, 11, 9, 6, 4], 3: [9, 15, 12, 9, 7, 4] },
+  29: { 4: [12, 15, 12, 9, 6, 4], 3: [9, 15, 12, 10, 7, 5] },
+  30: { 4: [12, 15, 12, 9, 7, 5], 3: [9, 15, 12, 10, 8, 5, 1] },
+  31: { 4: [12, 15, 12, 10, 8, 5], 3: [9, 15, 12, 10, 8, 5, 3] },
+  32: { 4: [12, 15, 12, 10, 7, 5, 3], 3: [9, 15, 13, 10, 8, 6, 3] },
+  33: { 4: [12, 15, 13, 10, 8, 5, 3], 3: [9, 16, 13, 10, 8, 6, 4] },
+  34: { 4: [12, 16, 13, 10, 8, 6, 3], 3: [9, 16, 13, 11, 9, 6, 4] },
+  35: { 4: [12, 16, 13, 11, 8, 6, 4], 3: [9, 17, 13, 11, 9, 7, 4] },
+  36: { 4: [12, 17, 13, 11, 9, 6, 4], 3: [9, 17, 14, 12, 9, 7, 4] },
+  37: { 4: [12, 17, 14, 11, 9, 7, 4], 3: [9, 17, 15, 12, 10, 7, 4] },
+  38: { 4: [12, 17, 15, 12, 9, 7, 4], 3: [9, 18, 15, 12, 10, 7, 5] },
+  39: { 4: [12, 17, 15, 12, 10, 7, 5], 3: [9, 18, 15, 13, 10, 8, 5] },
+  40: { 4: [12, 18, 15, 12, 10, 8, 5], 3: [9, 18, 15, 13, 11, 9, 5] },
+  41: { 4: [12, 18, 15, 13, 11, 8, 5], 3: [9, 18, 16, 13, 11, 9, 6] },
+  42: { 4: [12, 18, 15, 13, 11, 9, 6], 3: [9, 18, 16, 14, 12, 9, 6] },
+  43: { 4: [12, 18, 16, 14, 11, 9, 6], 3: [9, 18, 16, 14, 12, 9, 6, 2] },
+  44: { 4: [12, 18, 16, 14, 12, 9, 6, 2], 3: [9, 19, 16, 14, 12, 9, 7, 3] },
+  45: { 4: [12, 18, 16, 14, 12, 9, 7, 3], 3: [9, 19, 17, 14, 12, 9, 7, 4] },
+  46: { 4: [12, 19, 16, 14, 12, 9, 7, 4], 3: [9, 19, 17, 15, 12, 10, 7, 4] },
+  47: { 4: [12, 19, 17, 14, 12, 10, 7, 4], 3: [9, 20, 18, 15, 12, 10, 7, 4] },
+  48: { 4: [12, 20, 17, 15, 12, 10, 7, 4], 3: [9, 20, 18, 15, 13, 10, 7, 5] },
+  49: { 4: [12, 20, 18, 15, 13, 10, 7, 4], 3: [9, 20, 18, 16, 13, 10, 8, 5] },
+  50: { 4: [12, 20, 18, 15, 13, 11, 7, 5], 3: [9, 21, 18, 16, 13, 11, 8, 5] },
+  51: { 4: [12, 21, 18, 15, 13, 11, 8, 5], 3: [9, 21, 19, 16, 14, 11, 8, 5] },
+  52: { 4: [12, 21, 18, 16, 14, 11, 8, 5], 3: [9, 21, 19, 16, 14, 11, 9, 6] },
+};
+
+// With no paysheet row (fewer than 5 or more than 52 players) the team game pays this much
+// a player and the organiser types in the prize amounts.
 export const TEAM_PRIZE = 3;
 
-// Individual prize money for a field of this many players: 1st, 2nd, 3rd, ...
-// Fill this in from the prize money sheet. Until then the organiser types the amounts in
-// on the winnings page, and they are kept with the event.
-export function prizeSheet(players) { // eslint-disable-line no-unused-vars
-  return null;
+// The paysheet row for this many players and this size of winning team: { team, prizes, size }.
+// If the sheet has no row for that team size, the nearest size it has is used.
+export function paysheet(players, teamSize) {
+  const row = PAYSHEET[players];
+  if (!row) return null;
+  const sizes = Object.keys(row).map(Number);
+  const size = sizes.includes(teamSize) ? teamSize : sizes.sort((a, b) => Math.abs(a - (teamSize || 4)) - Math.abs(b - (teamSize || 4)) || b - a)[0];
+  const [team, ...prizes] = row[size];
+  return { team, prizes, size };
 }
 
 const pennies = (n) => Math.round(n * 100) / 100;

@@ -2,7 +2,7 @@ import { createClient } from 'https://cdn.jsdelivr.net/npm/@supabase/supabase-js
 import { SUPABASE_URL, SUPABASE_ANON_KEY } from './config.js';
 import { newHandicap, extraRule, formatHandicap } from './handicap.js';
 import { TEAM_GAMES, DEFAULT_GAME, teamGame, teamScore, ghostCard } from './teamgames.js';
-import { TEAM_PRIZE, prizeSheet, sharePrizes, playSkins, randomHole, holesLeft, canDraw } from './winnings.js';
+import { TEAM_PRIZE, paysheet, sharePrizes, playSkins, randomHole, holesLeft, canDraw } from './winnings.js';
 import { HONOURS, REPORTS, RYDER_STATS_SHEET, RYDER_CUP, SUMMER_TOURS, GALLERY, SPREADSHEETS, sheet, drive } from './archive.js';
 
 const db = createClient(SUPABASE_URL, SUPABASE_ANON_KEY);
@@ -1310,7 +1310,9 @@ async function winningsPage(id) {
   const saved = ev.winnings || {};
   const st = {
     players: saved.players ?? scores.length,
-    prizes: saved.prizes?.length ? [...saved.prizes] : prizeSheet(scores.length) || [0, 0, 0, 0],
+    // Prize amounts come from the paysheet unless the organiser has typed their own in.
+    custom: !!saved.custom,
+    prizes: saved.prizes?.length ? [...saved.prizes] : [0, 0, 0, 0],
     order: [...(saved.order || [])],
     manual: { ...(saved.manual || {}) },
     other: { ...(saved.other || {}) },
@@ -1325,12 +1327,21 @@ async function winningsPage(id) {
   async function keep() {
     try { await q(db.from('events').update({ winnings: { ...st } }).eq('id', id)); } catch (e) { fail(needsWinningsSql(e)); }
   }
+  // The winning team's size (cards in), which picks the 4-ball, 3-ball or 2-ball row of the paysheet.
+  const teamSize = () => (st.team == null ? 0 : scores.filter((s) => slotOf[s.player_id] === st.team).length);
+  function pay() {
+    const sheet = paysheet(st.players, teamSize() || null);
+    const amounts = sheet && !st.custom ? sheet.prizes : st.prizes;
+    const teamEach = st.team == null || !teamSize() ? 0 : sheet ? Math.round((sheet.team / teamSize()) * 100) / 100 : TEAM_PRIZE;
+    return { sheet, amounts, teamEach };
+  }
   function calc() {
     const skins = playSkins(st.order, scores, st.players, st.manual);
-    const prizes = sharePrizes(scores, st.prizes);
+    const { amounts, teamEach } = pay();
+    const prizes = sharePrizes(scores, amounts);
     const rows = [...scores].sort((a, b) => b.total - a.total || name(a.player_id).localeCompare(name(b.player_id))).map((s) => {
       const pid = s.player_id;
-      const team = st.team != null && slotOf[pid] === st.team ? TEAM_PRIZE : 0;
+      const team = st.team != null && slotOf[pid] === st.team ? teamEach : 0;
       const prize = prizes[pid]?.amount || 0;
       const sk = skins.won[pid] || { amount: 0, count: 0, holes: [] };
       const other = Number(st.other[pid]) || 0;
@@ -1345,6 +1356,7 @@ async function winningsPage(id) {
   const prizeBox = h('div');
   const skinsBox = h('div');
   const tableBox = h('div');
+  const teamInfo = h('div');
 
   // --- team game
   const groupSlots = [...new Set(bks.filter((b) => b.slot != null).map((b) => b.slot))].sort((a, b) => a - b);
@@ -1406,6 +1418,13 @@ async function winningsPage(id) {
 
   // --- individual prizes
   function prizeSection() {
+    const { sheet, amounts } = pay();
+    const ties = h('p', { class: 'muted' }, 'Ties share the money for the places they cover (no countback): two on the top score each get half of 1st plus 2nd, and the next player is 3rd.');
+    if (sheet && !st.custom) {
+      return fill(prizeBox, h('p', { style: 'margin-top:0' }, `From the paysheet for ${st.players} players with a ${sheet.size}-ball team winner: `,
+        h('strong', {}, amounts.map((a, i) => `${ordinal(i + 1)} £${a}`).join(', '))),
+        h('button', { class: 'ghost small', onclick: () => { st.custom = true; st.prizes = [...amounts]; keep(); render(); } }, 'Change the amounts by hand'), ties);
+    }
     const boxes = st.prizes.map((v, i) => {
       const box = h('input', { type: 'number', min: 0, step: '0.5', style: 'width:5.5em', value: v || '' });
       box.addEventListener('change', () => { st.prizes[i] = Number(box.value) || 0; render(); });
@@ -1413,8 +1432,9 @@ async function winningsPage(id) {
     });
     fill(prizeBox, h('div', { class: 'row', style: 'align-items:flex-end' }, boxes,
       h('button', { class: 'ghost small', onclick: () => { st.prizes.push(0); render(); } }, '+ Place'),
-      st.prizes.length > 1 ? h('button', { class: 'ghost small', onclick: () => { st.prizes.pop(); render(); } }, '− Place') : null),
-      h('p', { class: 'muted' }, 'Ties share the money for the places they cover (no countback): two on the top score each get half of 1st plus 2nd, and the next player is 3rd.'));
+      st.prizes.length > 1 ? h('button', { class: 'ghost small', onclick: () => { st.prizes.pop(); render(); } }, '− Place') : null,
+      sheet ? h('button', { class: 'ghost small', onclick: () => { st.custom = false; keep(); render(); } }, 'Use the paysheet') : null),
+      !sheet ? h('p', { class: 'flag' }, `The paysheet covers 5 to 52 players, so type in the prize amounts for ${st.players}.`) : null, ties);
   }
 
   // --- totals per player
@@ -1434,6 +1454,7 @@ async function winningsPage(id) {
         h('td', {}, otherBox(r)), h('td', { class: 'num' }, h('strong', {}, m(r.total))))),
       h('tr', { class: 'avg' }, h('td', {}, 'Total'), h('td', {}), h('td', { class: 'num' }, m(sum('team'))), h('td', { class: 'num' }, m(sum('prize'))), h('td', { class: 'num' }, m(sum('skins'))),
         h('td', { class: 'num' }, m(sum('other'))), h('td', { class: 'num' }, h('strong', {}, money(sum('total')))))))),
+      h('p', { class: 'muted' }, `Collected: £3 × ${st.players} = ${money(3 * st.players)}. Team, prizes and skins paid out: ${money(sum('team') + sum('prize') + sum('skins'))}${skins.carry || canDraw(st.order, skins.carry) ? ' so far' : ''}.`),
       canDraw(st.order, skins.carry) && skins.total ? h('p', { class: 'muted' }, `Skins: ${Math.min(st.order.length, 18)} of 18 holes drawn so far, £${skins.total - skins.draws.reduce((n, d) => n + d.value, 0) + skins.carry} still to play for.`) : null);
   }
 
@@ -1451,6 +1472,8 @@ async function winningsPage(id) {
 
   function render() {
     const c = calc();
+    const { sheet, teamEach } = pay();
+    fill(teamInfo, st.team == null ? null : h('p', { class: 'muted' }, sheet ? `Paysheet team pot £${sheet.team}: ${money(teamEach)} each to the ${teamSize()} players in the group.` : `${money(teamEach)} each to the players in the group.`));
     prizeSection(); skinsSection(c.skins); tableSection(c);
   }
 
@@ -1459,9 +1482,9 @@ async function winningsPage(id) {
     h('div', { class: 'row spread' }, h('h1', {}, `Winnings · ${ev.title || ev.course}`), h('button', { class: 'ghost small', onclick: () => wrap.classList.toggle('present') }, 'Big screen')),
     h('div', { class: 'muted' }, `${fmtDate(ev.event_date)} · ${scores.length} scores in`),
     resultsHidden(ev) ? hiddenBanner() : null,
-    h('div', { class: 'row', style: 'margin-top:10px' }, h('span', {}, 'Players in the skins:'), playersBox),
+    h('div', { class: 'row', style: 'margin-top:10px' }, h('span', {}, 'Players paying in (£3 each):'), playersBox),
     h('h2', {}, '🎲 Skins'), skinsBox,
-    h('h2', {}, `Team game (£${TEAM_PRIZE} each)`), h('div', { class: 'row' }, teamSel, h('span', { class: 'muted' }, `scored by ${standings.game.name}`)),
+    h('h2', {}, 'Team game'), h('div', { class: 'row' }, teamSel, h('span', { class: 'muted' }, `scored by ${standings.game.name}`)), teamInfo,
     h('h2', {}, 'Individual prizes'), prizeBox,
     h('h2', {}, 'Winnings'), tableBox,
     h('div', { style: 'margin-top:12px' }, h('button', { onclick: save }, 'Save winnings')),
