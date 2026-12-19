@@ -107,6 +107,15 @@ export const TEAM_GAMES = [
     players: 4,
     hole: bestByHole([3, 2, 1]),
   },
+  {
+    // Created by Bert, the treasurer, for his 200th appearance (31 Dec 2026).
+    id: 'bertsdoublebarrel',
+    name: 'Bert\'s Par Double Barrel',
+    rules: 'On each hole the best 2 scores in the team are added together, then multiplied by the par of the hole. The hole totals are added together.',
+    players: 4,
+    needs: 'par',
+    hole: (pts, { par }) => sum(best(pts, 2)) * par,
+  },
 ];
 
 // The imaginary 4th player for a 3-ball: on each hole, the middle (median)
