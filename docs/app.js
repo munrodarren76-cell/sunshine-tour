@@ -314,6 +314,7 @@ async function scoreView(ev, root, playerId = null) {
   // On divisions days players also give their distance from the pin on each par 3 they hit.
   const pinHoles = DIVISION_DATES.includes(ev.event_date) ? par3Holes(cards, ev.course) : [];
   if (ev.status === 'final' && !playerId) return fill(root, h('p', {}, 'Scores for this event are finalised. See Results.'));
+  if (ev.winnings?.order?.length && !playerId) return fill(root, h('p', {}, 'Cards are locked: the skins draw has started. Ask the organiser if your card needs a correction.'));
 
   function pick() {
     const booked = bks.map((b) => P[b.player_id]).filter(Boolean).sort((a, b) => a.name.localeCompare(b.name));
@@ -1356,6 +1357,7 @@ async function winningsPage(id) {
   // --- skins draw
   async function draw(hole) {
     if (hole == null || !holesLeft(st.order).includes(hole) || !canDraw(st.order, calc().skins.carry)) return;
+    if (!st.order.length && !confirm(`Start the skins draw? Players won't be able to send or change their cards after this (you still can). ${scores.length} cards are in.`)) return;
     st.order.push(hole); await keep(); render();
   }
   const callSel = h('select', {});

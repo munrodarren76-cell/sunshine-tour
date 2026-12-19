@@ -67,4 +67,8 @@ On the organiser's event page, "💷 Winnings and skins" opens the winnings page
 - **Skins:** the pot is £1 a player, in whole pounds spread over the 18 holes, with the bigger amounts on the first holes drawn (24 players: £2 on the first 6 holes drawn and £1 on the other 12; 40 players: £3 on the first 4 and £2 on the other 14). Press "🎲 Draw a hole" for a random hole, or pick the hole you called yourself. The app reads every card: a unique highest Stableford score on that hole wins the pot, otherwise the money rolls on to the next hole drawn. If the last of the 18 holes is tied, keep drawing holes (in a fresh random order) until someone has the only top score on the hole drawn. If a card isn't in the app, set that hole's winner by hand. Players can follow the draw on the Results tab.
 - **Other:** any extra amount for a player, such as a nearest the pin.
 
-The draw is saved after every hole, so you can close the page and carry on. To switch this on, run `winnings.sql` once in Supabase > SQL Editor.
+The draw is saved after every hole, so you can close the page and carry on.
+
+Only the organiser can change any of this. The database lets players write only bookings and their own cards, never events or results, and once the first skins hole is drawn players can't send or change a card either, so nobody can alter a score to win a skin. The organiser can still correct any card from the event page.
+
+To switch this on, run `winnings.sql` once in Supabase > SQL Editor (after `hide-results.sql` if you run that again).
