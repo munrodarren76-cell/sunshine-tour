@@ -68,6 +68,8 @@ On the organiser's event page, "💷 Winnings and skins" opens the winnings page
 
 The draw is saved after every hole, so you can close the page and carry on.
 
+"🖨 Printable sheet" on the winnings page gives a one-page A4 sheet laid out like the old Skins Payout tab: the money for each of the 18 draws, every group with its tee time and players for the team game, and the prize places from the paysheet. Whatever the app already knows (holes drawn, winners, team scores, prize winners) is filled in, and the rest is left blank to write on, so you can print it before the event and check your paper against the app afterwards.
+
 Only the organiser can change any of this. The database lets players write only bookings and their own cards, never events or results, and once the first skins hole is drawn players can't send or change a card either, so nobody can alter a score to win a skin. The organiser can still correct any card from the event page.
 
 To switch this on, run `winnings.sql` once in Supabase > SQL Editor (after `hide-results.sql` if you run that again).

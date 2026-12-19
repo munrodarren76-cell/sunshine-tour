@@ -99,3 +99,17 @@ a.tile .big { font-size:2rem; }
 @media (max-width:560px) { .photo-row { grid-template-columns:1fr; } .photo-row img { aspect-ratio:auto; } }
 .skins-now { text-align:center; border-color:var(--sun); background:#fffaf0; }
 .skins-now .big { font-size:2.4rem; font-weight:800; line-height:1.2; }
+.printsheet table.lined { font-size:.9rem; }
+.printsheet table.lined td, .printsheet table.lined th { border:1px solid #999; padding:5px 6px; height:1.9em; }
+.printsheet .sheetcols { display:grid; grid-template-columns:1fr; gap:0 18px; }
+@media (min-width:800px) { .printsheet .sheetcols { grid-template-columns:1fr 1fr; } }
+@media print {
+  .top, .noprint, #toast { display:none !important; }
+  body { background:#fff; font-size:11pt; }
+  main { max-width:none; padding:0; }
+  .printsheet .sheetcols { grid-template-columns:1fr 1fr; }
+  .printsheet table.lined { border-radius:0; font-size:9.5pt; }
+  .printsheet table.lined td, .printsheet table.lined th { color:#000; height:1.6em; padding:3px 5px; }
+  .printsheet h1 { font-size:14pt; } .printsheet h2 { font-size:11pt; margin:.6em 0 .3em; }
+  @page { size:A4 landscape; margin:10mm; }
+}
