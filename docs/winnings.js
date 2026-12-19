@@ -44,6 +44,7 @@ export function skinValues(players) {
 // scores: [{ player_id, holes: [18 Stableford points] }].
 // manual: { hole: player_id } to set a hole's winner by hand, or 0 for no winner.
 // A hole is won by a unique highest score; otherwise its money rolls on to the next hole drawn.
+// Draws after the 18th add no new money: they only carry on until the rolled-on pot is won.
 export function playSkins(order, scores, players, manual = {}) {
   const values = skinValues(players);
   const draws = [];
@@ -67,9 +68,18 @@ export function playSkins(order, scores, players, manual = {}) {
   return { values, draws, won, carry, total: values.reduce((a, b) => a + b, 0) };
 }
 
-// A random hole that hasn't been drawn yet.
+// If the last of the 18 holes drawn is tied, holes are drawn again (worth nothing more)
+// until the money is won. Holes left to draw in the current round of 18:
+export function holesLeft(order) {
+  const round = order.slice(Math.floor(order.length / 18) * 18);
+  return Array.from({ length: 18 }, (_, i) => i + 1).filter((x) => !round.includes(x));
+}
+// Another hole can be drawn while there are holes still to play for, or money still unwon.
+export const canDraw = (order, carry) => order.length < 18 || carry > 0;
+
+// A random hole that hasn't been drawn yet in this round.
 export function randomHole(order) {
-  const left = Array.from({ length: 18 }, (_, i) => i + 1).filter((x) => !order.includes(x));
+  const left = holesLeft(order);
   if (!left.length) return null;
   const r = new Uint32Array(1); crypto.getRandomValues(r);
   return left[r[0] % left.length];

@@ -2,7 +2,7 @@ import { createClient } from 'https://cdn.jsdelivr.net/npm/@supabase/supabase-js
 import { SUPABASE_URL, SUPABASE_ANON_KEY } from './config.js';
 import { newHandicap, extraRule, formatHandicap } from './handicap.js';
 import { TEAM_GAMES, DEFAULT_GAME, teamGame, teamScore, ghostCard } from './teamgames.js';
-import { TEAM_PRIZE, prizeSheet, sharePrizes, playSkins, randomHole } from './winnings.js';
+import { TEAM_PRIZE, prizeSheet, sharePrizes, playSkins, randomHole, holesLeft, canDraw } from './winnings.js';
 import { HONOURS, REPORTS, RYDER_STATS_SHEET, RYDER_CUP, SUMMER_TOURS, GALLERY, SPREADSHEETS, sheet, drive } from './archive.js';
 
 const db = createClient(SUPABASE_URL, SUPABASE_ANON_KEY);
@@ -441,11 +441,11 @@ function skinsDraw(ev, scores, P) {
   if (!w?.order?.length) return null;
   const { draws, carry } = playSkins(w.order, scores, w.players ?? scores.length, w.manual || {});
   const name = (pid) => P[pid]?.name || '?';
-  return [h('h2', {}, `🎲 Skins (${draws.length} of 18 holes drawn)`),
+  return [h('h2', {}, `🎲 Skins (${draws.length > 18 ? `18 holes + ${draws.length - 18} extra` : `${draws.length} of 18 holes`} drawn)`),
     h('table', {}, h('thead', {}, h('tr', {}, h('th', { class: 'num' }, 'Draw'), h('th', { class: 'num' }, 'Hole'), h('th', { class: 'num' }, 'Pot'), h('th', {}, 'Won by'))),
       h('tbody', {}, draws.map((d, i) => h('tr', {}, h('td', { class: 'num' }, i + 1), h('td', { class: 'num' }, d.hole), h('td', { class: 'num' }, `£${d.pot}`),
         h('td', {}, d.winner ? [h('strong', {}, name(d.winner)), d.manual ? '' : h('span', { class: 'muted' }, ` (${d.best} pts)`)] : h('span', { class: 'muted' }, 'Rolls on')))).reverse())),
-    draws.length === 18 && carry ? h('p', { class: 'muted' }, `£${carry} wasn't won.`) : null];
+    draws.length >= 18 && carry ? h('p', { class: 'muted' }, `£${carry} still to be won: more holes are being drawn.`) : null];
 }
 
 // Events that also get a Divisions results page: the field split into two equal halves
@@ -1355,16 +1355,16 @@ async function winningsPage(id) {
 
   // --- skins draw
   async function draw(hole) {
-    if (hole == null || st.order.includes(hole) || st.order.length >= 18) return;
+    if (hole == null || !holesLeft(st.order).includes(hole) || !canDraw(st.order, calc().skins.carry)) return;
     st.order.push(hole); await keep(); render();
   }
   const callSel = h('select', {});
   function skinsSection(skins) {
-    const left = Array.from({ length: 18 }, (_, i) => i + 1).filter((x) => !st.order.includes(x));
+    const left = holesLeft(st.order);
     fill(callSel, h('option', { value: '' }, 'Hole called…'), left.map((x) => h('option', { value: x }, `Hole ${x}`)));
     const last = skins.draws[skins.draws.length - 1];
     const headline = last ? h('div', { class: 'card skins-now' },
-      h('div', { class: 'muted' }, `Draw ${skins.draws.length} of 18`),
+      h('div', { class: 'muted' }, skins.draws.length > 18 ? `Extra draw ${skins.draws.length - 18}` : `Draw ${skins.draws.length} of 18`),
       h('div', { class: 'big' }, `Hole ${last.hole}`),
       last.winner ? h('div', {}, h('strong', {}, name(last.winner)), ` wins £${last.pot}`, last.manual ? '' : ` with ${last.best} pts`)
         : h('div', {}, last.leaders.length > 1 && !last.manual ? `Tie on ${last.best} pts (${last.leaders.map(name).join(', ')}). ` : 'No winner. ', h('strong', {}, `£${last.pot} rolls on`))) : null;
@@ -1378,14 +1378,14 @@ async function winningsPage(id) {
       h('td', {}, d.winner ? h('strong', {}, name(d.winner)) : h('span', { class: 'muted' }, d.leaders.length > 1 && !d.manual ? `Tie on ${d.best}: ${d.leaders.length > 3 ? `${d.leaders.length} players` : d.leaders.map(name).join(', ')}` : 'No winner'),
         d.winner && !d.manual ? h('span', { class: 'muted' }, ` (${d.best} pts)`) : null),
       h('td', {}, pick(d))));
-    const done = st.order.length >= 18;
+    const done = !canDraw(st.order, skins.carry);
     fill(skinsBox,
       h('p', { class: 'muted', style: 'margin-top:0' }, potText(skins.values)),
       headline,
       !done ? h('div', { class: 'row' },
         h('button', { onclick: () => draw(randomHole(st.order)) }, '🎲 Draw a hole'),
         h('span', { class: 'muted' }, 'or'), callSel, h('button', { class: 'ghost small', onclick: () => draw(callSel.value ? Number(callSel.value) : null) }, 'Add')) : null,
-      done && skins.carry ? h('p', { class: 'flag' }, `£${skins.carry} wasn't won: the last hole drawn was tied, so there was nowhere left for it to roll on to.`) : null,
+      st.order.length >= 18 && skins.carry ? h('p', { class: 'flag' }, `£${skins.carry} still to be won. Keep drawing holes until someone has the only top score.`) : null,
       rows.length ? [
         h('div', { class: 'scroll', style: 'overflow-x:auto;margin-top:8px' }, h('table', {},
           h('thead', {}, h('tr', {}, h('th', { class: 'num' }, 'Draw'), h('th', { class: 'num' }, 'Hole'), h('th', { class: 'num' }, 'Worth'), h('th', { class: 'num' }, 'With roll-on'), h('th', {}, 'Result'), h('th', {}, 'Change'))),
@@ -1432,12 +1432,12 @@ async function winningsPage(id) {
         h('td', {}, otherBox(r)), h('td', { class: 'num' }, h('strong', {}, m(r.total))))),
       h('tr', { class: 'avg' }, h('td', {}, 'Total'), h('td', {}), h('td', { class: 'num' }, m(sum('team'))), h('td', { class: 'num' }, m(sum('prize'))), h('td', { class: 'num' }, m(sum('skins'))),
         h('td', { class: 'num' }, m(sum('other'))), h('td', { class: 'num' }, h('strong', {}, money(sum('total')))))))),
-      st.order.length < 18 && skins.total ? h('p', { class: 'muted' }, `Skins: ${st.order.length} of 18 holes drawn so far, £${skins.total - skins.draws.reduce((n, d) => n + d.value, 0) + skins.carry} still to play for.`) : null);
+      canDraw(st.order, skins.carry) && skins.total ? h('p', { class: 'muted' }, `Skins: ${Math.min(st.order.length, 18)} of 18 holes drawn so far, £${skins.total - skins.draws.reduce((n, d) => n + d.value, 0) + skins.carry} still to play for.`) : null);
   }
 
   async function save() {
     const { skins, rows } = calc();
-    if (st.order.length < 18 && skins.total && !confirm(`Only ${st.order.length} of 18 skins holes have been drawn. Save the winnings so far?`)) return;
+    if (canDraw(st.order, skins.carry) && skins.total && !confirm(st.order.length < 18 ? `Only ${st.order.length} of 18 skins holes have been drawn. Save the winnings so far?` : `£${skins.carry} of skins money is still to be won. Save the winnings so far?`)) return;
     try {
       await q(db.from('events').update({ winnings: { ...st } }).eq('id', id));
       const out = rows.map((r) => ({ event_id: id, player_id: r.pid, earnings: r.total, skins: r.skins.count, team_win: r.team > 0,
