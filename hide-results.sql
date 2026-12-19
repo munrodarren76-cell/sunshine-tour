@@ -22,6 +22,7 @@ language sql stable security definer set search_path = public as $$
 $$;
 
 -- Players send scores through this, so they can still send or correct a card while results are hidden.
+-- (winnings.sql replaces this with a version that also locks cards once the skins draw starts: run it after this file.)
 create or replace function save_score(p_event bigint, p_player bigint, p_holes int[], p_pin jsonb default null) returns void
 language plpgsql security definer set search_path = public as $$
 begin
