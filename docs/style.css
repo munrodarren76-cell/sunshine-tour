@@ -113,3 +113,6 @@ a.tile .big { font-size:2rem; }
   .printsheet h1 { font-size:14pt; } .printsheet h2 { font-size:11pt; margin:.6em 0 .3em; }
   @page { size:A4 landscape; margin:10mm; }
 }
+.printsheet table.teams tr.grp td { border-top:2px solid #555; }
+.printsheet table.teams td { height:1.5em; }
+@media print { .printsheet table.teams td { height:auto; padding:2px 5px; } .printsheet table.lined tr { break-inside:avoid; } }

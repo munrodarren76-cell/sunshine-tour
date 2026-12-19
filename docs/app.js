@@ -2,7 +2,7 @@ import { createClient } from 'https://cdn.jsdelivr.net/npm/@supabase/supabase-js
 import { SUPABASE_URL, SUPABASE_ANON_KEY } from './config.js';
 import { newHandicap, extraRule, formatHandicap } from './handicap.js';
 import { TEAM_GAMES, DEFAULT_GAME, teamGame, teamScore, ghostCard } from './teamgames.js';
-import { TEAM_PRIZE, paysheet, sharePrizes, playSkins, randomHole, holesLeft, canDraw, shuffledHoles } from './winnings.js';
+import { PAYSHEET, TEAM_PRIZE, paysheet, sharePrizes, playSkins, randomHole, holesLeft, canDraw, shuffledHoles } from './winnings.js';
 import { HONOURS, REPORTS, RYDER_STATS_SHEET, RYDER_CUP, SUMMER_TOURS, GALLERY, SPREADSHEETS, sheet, drive } from './archive.js';
 
 const db = createClient(SUPABASE_URL, SUPABASE_ANON_KEY);
@@ -1309,7 +1309,8 @@ async function winningsPage(id, print = false) {
   const slotOf = Object.fromEntries(bks.map((b) => [b.player_id, b.slot]));
   const saved = ev.winnings || {};
   const st = {
-    players: saved.players ?? scores.length,
+    // Before any cards are in, everyone signed up; after that, everyone with a card.
+    players: saved.players ?? (scores.length || bks.length),
     // Prize amounts come from the paysheet unless the organiser has typed their own in.
     custom: !!saved.custom,
     prizes: saved.prizes?.length ? [...saved.prizes] : [0, 0, 0, 0],
@@ -1515,30 +1516,51 @@ async function winningsPage(id, print = false) {
     const extra = skins.draws.slice(18).map((d, i) => h('tr', {}, h('td', { class: 'num' }, `+${i + 1}`), h('td', { class: 'num' }, '£0'),
       h('td', { class: 'num' }, d.hole), h('td', { class: 'num' }, d.best), h('td', {}, d.winner ? name(d.winner) : 'Rolls on'), h('td', { class: 'num' }, d.winner ? `£${d.pot}` : '')));
     const wonTotal = Object.values(skins.won).reduce((n, w) => n + w.amount, 0);
-    const teams = slotsInTeeOrder(ev).filter((x) => groupSlots.includes(x)).map((slot) => {
-      const t = standings.list.find((x) => x.slot === slot);
-      const names = bks.filter((b) => b.slot === slot).map((b) => name(b.player_id));
-      const won = st.team === slot;
-      return h('tr', {}, h('td', {}, teeTime(ev, slot), h('div', { class: 'muted' }, `Group ${groupLetter(ev, slot)}`)), h('td', {}, names.join(', ')),
-        h('td', { class: 'num' }, t ? t.total : ''), h('td', { class: 'num' }, won && teamEach ? `${money(teamEach)} each` : ''));
-    });
+    // One line per player, grouped by tee time, with the group's team score alongside.
+    const cardOf = Object.fromEntries(scores.map((x) => [x.player_id, x]));
+    const groupRows = (slot, list, label) => {
+      const t = slot == null ? null : standings.list.find((x) => x.slot === slot);
+      const won = slot != null && st.team === slot;
+      return list.map((b, i) => h('tr', { class: i === 0 ? 'grp' : null },
+        i === 0 ? h('td', { rowspan: list.length }, label) : null,
+        h('td', {}, name(b.player_id)), h('td', { class: 'num' }, cardOf[b.player_id]?.total ?? ''),
+        i === 0 ? h('td', { rowspan: list.length, class: 'num' }, t ? t.total : '') : null,
+        i === 0 ? h('td', { rowspan: list.length, class: 'num' }, won && teamEach ? `${money(teamEach)} each` : '') : null));
+    };
+    const teams = [
+      ...slotsInTeeOrder(ev).filter((x) => groupSlots.includes(x)).map((slot) =>
+        groupRows(slot, bks.filter((b) => b.slot === slot), [teeTime(ev, slot), h('div', { class: 'muted' }, `Group ${groupLetter(ev, slot)}${isTenth(ev, slot) ? ' · 10th' : ''}`)])),
+      groupRows(null, bks.filter((b) => b.slot == null), h('span', { class: 'muted' }, 'Not in a group yet')),
+    ].flat();
+    // Until the team winner is known, show the prize amounts for a 4-ball and a 3-ball winner.
+    const both = st.team == null && PAYSHEET[st.players] ? Object.keys(PAYSHEET[st.players]).map(Number).sort((a, b) => b - a) : null;
     const placed = rows.filter((r) => r.prize).sort((a, b) => b.prize - a.prize || b.s.total - a.s.total);
-    const places = amounts.map((a, i) => {
+    const nPlaces = both ? Math.max(...both.map((n) => PAYSHEET[st.players][n].length - 1)) : amounts.length;
+    const places = Array.from({ length: nPlaces }, (_, i) => {
       const r = placed[i];
-      return h('tr', {}, h('td', {}, ordinal(i + 1)), h('td', { class: 'num' }, `£${a}`), r ? [h('td', {}, name(r.pid), r.pos.startsWith('=') ? ' (tie)' : ''), h('td', { class: 'num' }, r.s.total), h('td', { class: 'num' }, money(r.prize))] : blank(3));
+      return h('tr', {}, h('td', {}, ordinal(i + 1)),
+        both ? both.map((n) => h('td', { class: 'num' }, PAYSHEET[st.players][n][i + 1] ? `£${PAYSHEET[st.players][n][i + 1]}` : '')) : h('td', { class: 'num' }, `£${amounts[i]}`),
+        r ? [h('td', {}, name(r.pid), r.pos.startsWith('=') ? ' (tie)' : ''), h('td', { class: 'num' }, r.s.total), h('td', { class: 'num' }, money(r.prize))] : blank(3));
     });
+    const teamHead = both ? `Team game (pot ${both.map((n) => `£${PAYSHEET[st.players][n][0]} for a ${n}-ball`).join(', ')})` : `Team game${sheet ? ` (pot £${sheet.team} for a ${sheet.size}-ball)` : ''}`;
+    const preDraw = !plan && !st.order.length && planReady ? h('div', { class: 'card noprint' }, 'The holes haven\'t been drawn yet. ',
+      h('button', { class: 'small', onclick: async () => { await savePlan(shuffledHoles()); printSheet(); } }, '🎲 Pre-draw all 18 holes')) : null;
+    const countBox = h('input', { type: 'number', min: 0, style: 'width:5em', value: st.players });
+    countBox.addEventListener('change', async () => { st.players = Number(countBox.value) || 0; await keep(); printSheet(); });
     show(h('div', { class: 'printsheet' },
-      h('div', { class: 'row noprint', style: 'margin-bottom:10px' }, h('a', { class: 'btn ghost', href: `#/admin/w/${id}` }, '← Back to winnings'), h('button', { onclick: () => window.print() }, '🖨 Print')),
+      h('div', { class: 'row noprint', style: 'margin-bottom:10px' }, h('a', { class: 'btn ghost', href: `#/admin/w/${id}` }, '← Back to winnings'), h('button', { onclick: () => window.print() }, '🖨 Print'),
+        h('span', {}, 'Players:'), countBox, h('span', { class: 'muted' }, `${bks.length} signed up, ${scores.length} cards in`)),
+      preDraw,
       h('h1', {}, `Skins Payout · ${ev.title || ev.course}`),
       h('p', {}, `${fmtDate(ev.event_date)} · ${st.players} players · £3 × ${st.players} = ${money(3 * st.players)} · skins pot £${skins.total}`),
       h('div', { class: 'sheetcols' },
         h('div', {}, h('h2', {}, 'Skins'),
           h('table', { class: 'lined' }, h('thead', {}, h('tr', {}, h('th', { class: 'num' }, '#'), h('th', { class: 'num' }, 'Money'), h('th', { class: 'num' }, 'Hole'), h('th', { class: 'num' }, 'Score'), h('th', {}, 'Winner'), h('th', { class: 'num' }, 'Won'))),
-            h('tbody', {}, drawRows, extra, h('tr', {}, h('td', {}), h('td', { class: 'num' }, h('strong', {}, `£${skins.total}`)), h('td', { colspan: 3 }, h('strong', {}, 'Total')), h('td', { class: 'num' }, h('strong', {}, wonTotal ? `£${wonTotal}` : '')))))),
-        h('div', {}, h('h2', {}, `Team game${sheet ? ` (pot £${sheet.team} for a ${sheet.size}-ball)` : ''}`),
-          h('table', { class: 'lined' }, h('thead', {}, h('tr', {}, h('th', {}, 'Tee'), h('th', {}, 'Players'), h('th', { class: 'num' }, 'Score'), h('th', { class: 'num' }, 'Money'))), h('tbody', {}, teams)),
+            h('tbody', {}, drawRows, extra, h('tr', {}, h('td', {}), h('td', { class: 'num' }, h('strong', {}, `£${skins.total}`)), h('td', { colspan: 3 }, h('strong', {}, 'Total')), h('td', { class: 'num' }, h('strong', {}, wonTotal ? `£${wonTotal}` : ''))))),
           h('h2', {}, 'Prizes'),
-          h('table', { class: 'lined' }, h('thead', {}, h('tr', {}, h('th', {}, 'Place'), h('th', { class: 'num' }, 'Prize'), h('th', {}, 'Player'), h('th', { class: 'num' }, 'Pts'), h('th', { class: 'num' }, 'Paid'))), h('tbody', {}, places)))),
+          h('table', { class: 'lined' }, h('thead', {}, h('tr', {}, h('th', {}, 'Place'), both ? both.map((n) => h('th', { class: 'num' }, `${n}-ball wins`)) : h('th', { class: 'num' }, 'Prize'), h('th', {}, 'Player'), h('th', { class: 'num' }, 'Pts'), h('th', { class: 'num' }, 'Paid'))), h('tbody', {}, places))),
+        h('div', {}, h('h2', {}, teamHead),
+          h('table', { class: 'lined teams' }, h('thead', {}, h('tr', {}, h('th', {}, 'Tee'), h('th', {}, 'Player'), h('th', { class: 'num' }, 'Pts'), h('th', { class: 'num' }, 'Team'), h('th', { class: 'num' }, 'Money'))), h('tbody', {}, teams)))),
       h('p', { class: 'muted' }, 'Ties share the money for the places they cover, no countback. Skins: a unique highest Stableford score on the hole drawn wins; otherwise the money rolls on.')));
   }
   if (print) return printSheet();
