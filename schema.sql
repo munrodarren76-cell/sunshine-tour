@@ -163,6 +163,10 @@ end $$;
 
 grant execute on function results_visible(bigint), scores_in(bigint), save_score(bigint, bigint, int[], jsonb) to anon, authenticated;
 
+-- Winnings page (also in winnings.sql): the skins draw and prize amounts per event, and each player's breakdown.
+alter table events add column if not exists winnings jsonb;
+alter table results add column if not exists winnings jsonb;
+
 -- Newer Supabase projects don't grant table access by default. Row level security
 -- below still decides what each person can actually do.
 grant usage on schema public to anon, authenticated;

@@ -2,6 +2,7 @@ import { createClient } from 'https://cdn.jsdelivr.net/npm/@supabase/supabase-js
 import { SUPABASE_URL, SUPABASE_ANON_KEY } from './config.js';
 import { newHandicap, extraRule, formatHandicap } from './handicap.js';
 import { TEAM_GAMES, DEFAULT_GAME, teamGame, teamScore, ghostCard } from './teamgames.js';
+import { TEAM_PRIZE, prizeSheet, sharePrizes, playSkins, randomHole } from './winnings.js';
 import { HONOURS, REPORTS, RYDER_STATS_SHEET, RYDER_CUP, SUMMER_TOURS, GALLERY, SPREADSHEETS, sheet, drive } from './archive.js';
 
 const db = createClient(SUPABASE_URL, SUPABASE_ANON_KEY);
@@ -390,6 +391,7 @@ async function resultsView(ev, root) {
   const P = byId(plist); const R = Object.fromEntries(results.map((r) => [r.player_id, r]));
   const slotOf = Object.fromEntries(bks.map((b) => [b.player_id, b.slot]));
   const final = ev.status === 'final';
+  const paid = results.some((r) => Number(r.earnings));
   const sorted = [...scores].sort((a, b) => b.total - a.total || (P[a.player_id]?.name || '').localeCompare(P[b.player_id]?.name || ''));
   let pos = 0, last = null;
   const rows = sorted.map((s, i) => {
@@ -398,7 +400,7 @@ async function resultsView(ev, root) {
     return h('tr', {}, h('td', { class: 'num' }, pos), h('td', {}, P[s.player_id]?.name, r?.team_win ? ' 🏆' : ''),
       h('td', {}, slotOf[s.player_id] != null ? groupLetter(ev, slotOf[s.player_id]) : ''), h('td', { class: 'num' }, s.total),
       final ? h('td', { class: 'num' }, r ? `${formatHandicap(r.prev_hcap)} → ${formatHandicap(r.new_hcap)}` : '') : null,
-      final ? h('td', { class: 'num' }, r && (r.earnings || r.skins) ? [r.earnings ? r.earnings : '', r.skins ? ` (${r.skins} skin${r.skins > 1 ? 's' : ''})` : ''] : '') : null);
+      paid ? h('td', { class: 'num' }, r && Number(r.earnings) ? [money(r.earnings), winningsDetail(r)] : '') : null);
   });
   // Team game
   const { game, list: teams, missing } = teamStandings(ev, bks, scores, cards);
@@ -417,12 +419,33 @@ async function resultsView(ev, root) {
     h('div', { class: 'row spread' }, h('p', { class: 'muted', style: 'margin:0' }, `${scores.length} of ${bks.length} scores in${final ? ' · final' : ''}`),
       h('button', { class: 'ghost small', onclick: () => wrap.classList.toggle('present') }, 'Big screen')),
     h('table', {}, h('thead', {}, h('tr', {}, h('th', { class: 'num' }, '#'), h('th', {}, 'Player'), h('th', {}, 'Grp'), h('th', { class: 'num' }, 'Pts'),
-      final ? h('th', { class: 'num' }, 'Handicap') : null, final ? h('th', { class: 'num' }, 'Winnings') : null)), h('tbody', {}, rows)),
+      final ? h('th', { class: 'num' }, 'Handicap') : null, paid ? h('th', { class: 'num' }, 'Winnings') : null)), h('tbody', {}, rows)),
+    skinsDraw(ev, scores, P),
     missing && scores.length ? [h('h2', {}, `Team game: ${game.name}`), h('p', { class: 'flag' }, `Team scores need the ${missing} for each hole at ${ev.course}. The organiser can add it in the courses table.`)] : null,
     groupRows.length ? [h('h2', {}, `Team game: ${game.name}`), h('p', { class: 'muted', style: 'margin-top:0' }, game.rules, teams.some((t) => t.ghost) ? ' A 3-ball gets an imaginary 4th player whose score on each hole is the middle of the 3 scores.' : ''),
       h('table', {}, h('thead', {}, h('tr', {}, h('th', { class: 'num' }, '#'), h('th', {}, 'Group'), h('th', { class: 'num' }, 'Cards'), h('th', { class: 'num' }, 'Team score'))), h('tbody', {}, groupRows)),
       holeTable] : null);
   fill(root, wrap);
+}
+
+// What a player's winnings were made of, from the winnings page.
+function winningsDetail(r) {
+  const w = r.winnings;
+  if (!w) return r.skins ? h('div', { class: 'muted', style: 'font-size:.8rem' }, `${r.skins} skin${r.skins > 1 ? 's' : ''}`) : null;
+  const bits = [w.team ? 'team' : null, w.prize ? w.pos : null, w.skins ? `${r.skins} skin${r.skins > 1 ? 's' : ''}` : null, w.other ? 'other' : null].filter(Boolean);
+  return h('div', { class: 'muted', style: 'font-size:.8rem;white-space:nowrap' }, bits.join(' · '));
+}
+// The skins draw so far, for players to follow along.
+function skinsDraw(ev, scores, P) {
+  const w = ev.winnings;
+  if (!w?.order?.length) return null;
+  const { draws, carry } = playSkins(w.order, scores, w.players ?? scores.length, w.manual || {});
+  const name = (pid) => P[pid]?.name || '?';
+  return [h('h2', {}, `🎲 Skins (${draws.length} of 18 holes drawn)`),
+    h('table', {}, h('thead', {}, h('tr', {}, h('th', { class: 'num' }, 'Draw'), h('th', { class: 'num' }, 'Hole'), h('th', { class: 'num' }, 'Pot'), h('th', {}, 'Won by'))),
+      h('tbody', {}, draws.map((d, i) => h('tr', {}, h('td', { class: 'num' }, i + 1), h('td', { class: 'num' }, d.hole), h('td', { class: 'num' }, `£${d.pot}`),
+        h('td', {}, d.winner ? [h('strong', {}, name(d.winner)), d.manual ? '' : h('span', { class: 'muted' }, ` (${d.best} pts)`)] : h('span', { class: 'muted' }, 'Rolls on')))).reverse())),
+    draws.length === 18 && carry ? h('p', { class: 'muted' }, `£${carry} wasn't won.`) : null];
 }
 
 // Events that also get a Divisions results page: the field split into two equal halves
@@ -899,6 +922,7 @@ async function adminPage(sub, id) {
   if (!(await isAdmin())) return loginView();
   if (sub === 'e' && id) return adminEvent(Number(id));
   if (sub === 'players') return adminPlayers();
+  if (sub === 'w' && id) return winningsPage(Number(id));
   const evs = await q(db.from('events').select('*').order('event_date', { ascending: false }).limit(40));
   const f = {
     date: h('input', { type: 'date', value: today() }), course: h('input', { value: 'WWGC' }), title: h('input', { placeholder: 'e.g. Christmas Meet' }),
@@ -1194,8 +1218,6 @@ async function adminEvent(id) {
     const extra = extraRule(recentTotals(s.player_id));
     const extraBox = extra ? h('input', { type: 'checkbox', checked: true }) : null;
     const override = h('input', { type: 'number', step: '0.1', style: 'width:5.5em', placeholder: 'override' });
-    const earnings = h('input', { type: 'number', step: '0.01', style: 'width:5.5em', value: r?.earnings || '' });
-    const skins = h('input', { type: 'number', step: '1', min: 0, style: 'width:4em', value: r?.skins || '' });
     const del = async () => {
       if (!confirm(`Delete ${p.name}'s score of ${s.total} points?`)) return;
       try {
@@ -1205,8 +1227,8 @@ async function adminEvent(id) {
     const row = h('tr', {}, h('td', {}, p.name, h('div', { class: 'row', style: 'margin-top:4px;flex-wrap:nowrap' },
         h('a', { class: 'btn ghost small', href: `#/e/${id}/score/${p.id}` }, 'Edit'), h('button', { class: 'danger small', onclick: del }, 'Delete'))), h('td', { class: 'num' }, s.total), h('td', { class: 'num' }, `${formatHandicap(prev)} → ${formatHandicap(rule)}`),
       h('td', {}, extra ? h('label', { class: 'flag', style: 'margin:0' }, extraBox, ` ${extra.change > 0 ? '+' : ''}${extra.change.toFixed(1)} (${extra.reason})`) : '', override),
-      h('td', {}, earnings), h('td', {}, skins));
-    return { s, p, prev, rule, extra, extraBox, override, earnings, skins, row };
+      h('td', { class: 'num' }, r?.earnings ? money(r.earnings) : ''));
+    return { s, p, prev, rule, extra, extraBox, override, row };
   });
   async function finalise() {
     if (!confirm(`Finalise ${scores.length} scores and update handicaps?`)) return;
@@ -1216,8 +1238,9 @@ async function adminEvent(id) {
         let nh = l.rule + (l.extra && l.extraBox.checked ? l.extra.change : 0);
         let note = l.extra && l.extraBox.checked ? l.extra.reason : null;
         if (l.override.value !== '') { nh = Number(l.override.value); note = 'Manual change'; }
+        // Winnings are set on the winnings page, so finalising leaves them as they are.
         return { event_id: id, player_id: l.p.id, prev_hcap: l.prev, new_hcap: Math.round(nh * 10) / 10, note,
-          earnings: Number(l.earnings.value || 0), skins: Number(l.skins.value || 0), team_win: win != null && slotOf[l.p.id] === win };
+          team_win: win != null && slotOf[l.p.id] === win };
       });
       await q(db.from('results').upsert(rows, { onConflict: 'event_id,player_id' }));
       for (const r of rows) await q(db.from('players').update({ handicap: r.new_hcap }).eq('id', r.player_id));
@@ -1247,7 +1270,7 @@ async function adminEvent(id) {
     h('a', { href: '#/admin' }, '← All events'),
     h('h1', {}, ev.title || ev.course), h('div', { class: 'muted' }, `${fmtDate(ev.event_date)} · ${ev.course} · 1st tee from ${ev.first_tee}${ev.groups_10 ? `, 10th tee from ${ev.first_tee_10 || ev.first_tee}` : ''}, every ${ev.interval_min} min`),
     h('div', { class: 'row', style: 'margin:10px 0' }, statusSel, h('button', { onclick: shareSignup }, 'Share sign-up link'), h('button', { class: 'ghost', onclick: share }, 'Share start list'),
-      h('a', { class: 'btn ghost', href: `#/e/${id}` }, 'Players\' view')),
+      h('a', { class: 'btn ghost', href: `#/e/${id}` }, 'Players\' view'), h('a', { class: 'btn ghost', href: `#/admin/w/${id}` }, '💷 Winnings and skins')),
     h('div', { class: 'row' }, h('span', {}, 'Team game:'), gameSel),
     hideSection,
     teeTimesSection,
@@ -1259,11 +1282,190 @@ async function adminEvent(id) {
     scores.length ? [
       h('div', { class: 'row' }, h('span', {}, 'Team win:'), winSel, h('span', { class: standings.missing ? 'flag' : 'muted' }, standings.missing ? `${standings.game.name} needs the ${standings.missing} for each hole at ${ev.course} (courses table)` : `scored by ${standings.game.name}`)),
       h('div', { class: 'scroll', style: 'overflow-x:auto' }, h('table', { style: 'margin-top:8px' },
-        h('thead', {}, h('tr', {}, h('th', {}, 'Player'), h('th', { class: 'num' }, 'Pts'), h('th', { class: 'num' }, 'Handicap'), h('th', {}, 'Extra / override'), h('th', {}, 'Winnings'), h('th', {}, 'Skins'))),
+        h('thead', {}, h('tr', {}, h('th', {}, 'Player'), h('th', { class: 'num' }, 'Pts'), h('th', { class: 'num' }, 'Handicap'), h('th', {}, 'Extra / override'), h('th', { class: 'num' }, 'Winnings'))),
         h('tbody', {}, lines.map((l) => l.row)))),
-      h('div', { style: 'margin-top:12px' }, h('button', { onclick: finalise }, ev.status === 'final' ? 'Finalise again' : 'Finalise and update handicaps')),
+      h('div', { class: 'row', style: 'margin-top:12px' }, h('button', { onclick: finalise }, ev.status === 'final' ? 'Finalise again' : 'Finalise and update handicaps'),
+        h('a', { class: 'btn ghost', href: `#/admin/w/${id}` }, '💷 Winnings and skins')),
     ] : h('p', { class: 'muted' }, 'No scores yet.'),
     h('div', { style: 'margin-top:28px;border-top:1px solid var(--line);padding-top:14px' }, h('button', { class: 'danger', onclick: removeEvent }, 'Delete this event')));
+}
+
+// ---------- winnings ----------
+// The organiser's winnings page for one event: team game, individual prizes, the skins draw
+// and anything else, added up per player and saved into results.earnings.
+// The draw, prize amounts and extras are kept on the event (events.winnings) as they go.
+const needsWinningsSql = (e) => /winnings/.test(e?.message || '') ? new Error('Run winnings.sql once in Supabase > SQL Editor first (see the README).') : e;
+
+async function winningsPage(id) {
+  const [ev] = await q(db.from('events').select('*').eq('id', id));
+  if (!ev) return show(h('p', {}, 'Event not found.'));
+  const [plist, bks, scores, results, cards] = await Promise.all([
+    players(true), q(db.from('bookings').select('*').eq('event_id', id)), q(db.from('scores').select('*').eq('event_id', id)),
+    q(db.from('results').select('*').eq('event_id', id)), courseCards().catch(() => ({})),
+  ]);
+  const P = byId(plist);
+  const name = (pid) => P[pid]?.name || '?';
+  const slotOf = Object.fromEntries(bks.map((b) => [b.player_id, b.slot]));
+  const saved = ev.winnings || {};
+  const st = {
+    players: saved.players ?? scores.length,
+    prizes: saved.prizes?.length ? [...saved.prizes] : prizeSheet(scores.length) || [0, 0, 0, 0],
+    order: [...(saved.order || [])],
+    manual: { ...(saved.manual || {}) },
+    other: { ...(saved.other || {}) },
+  };
+  // Team winner: the one saved, else the leading group unless the top score is shared.
+  const standings = teamStandings(ev, bks, scores, cards);
+  const [first, second] = standings.list;
+  const leader = first && (!second || second.total < first.total) ? first.slot : null;
+  const savedWin = results.find((r) => r.team_win);
+  st.team = saved.team ?? (savedWin ? slotOf[savedWin.player_id] : leader) ?? null;
+
+  async function keep() {
+    try { await q(db.from('events').update({ winnings: { ...st } }).eq('id', id)); } catch (e) { fail(needsWinningsSql(e)); }
+  }
+  function calc() {
+    const skins = playSkins(st.order, scores, st.players, st.manual);
+    const prizes = sharePrizes(scores, st.prizes);
+    const rows = [...scores].sort((a, b) => b.total - a.total || name(a.player_id).localeCompare(name(b.player_id))).map((s) => {
+      const pid = s.player_id;
+      const team = st.team != null && slotOf[pid] === st.team ? TEAM_PRIZE : 0;
+      const prize = prizes[pid]?.amount || 0;
+      const sk = skins.won[pid] || { amount: 0, count: 0, holes: [] };
+      const other = Number(st.other[pid]) || 0;
+      return { s, pid, pos: prizes[pid]?.pos, team, prize, skins: sk, other, total: Math.round((team + prize + sk.amount + other) * 100) / 100 };
+    });
+    return { skins, rows };
+  }
+
+  // --- players paying in and the skins pot
+  const playersBox = h('input', { type: 'number', min: 0, step: 1, style: 'width:5em', value: st.players });
+  playersBox.addEventListener('change', () => { st.players = Number(playersBox.value) || 0; keep(); render(); });
+  const prizeBox = h('div');
+  const skinsBox = h('div');
+  const tableBox = h('div');
+
+  // --- team game
+  const groupSlots = [...new Set(bks.filter((b) => b.slot != null).map((b) => b.slot))].sort((a, b) => a - b);
+  const teamSel = h('select', {}, h('option', { value: '' }, 'No team winner'), groupSlots.map((s) => {
+    const t = standings.list.find((x) => x.slot === s);
+    return h('option', { value: s, selected: st.team === s }, `Group ${groupLetter(ev, s)} (${teeLabel(ev, s)})${t ? ` – ${t.total}` : ''}`);
+  }));
+  teamSel.addEventListener('change', () => { st.team = teamSel.value === '' ? null : Number(teamSel.value); render(); });
+
+  // --- skins draw
+  async function draw(hole) {
+    if (hole == null || st.order.includes(hole) || st.order.length >= 18) return;
+    st.order.push(hole); await keep(); render();
+  }
+  const callSel = h('select', {});
+  function skinsSection(skins) {
+    const left = Array.from({ length: 18 }, (_, i) => i + 1).filter((x) => !st.order.includes(x));
+    fill(callSel, h('option', { value: '' }, 'Hole called…'), left.map((x) => h('option', { value: x }, `Hole ${x}`)));
+    const last = skins.draws[skins.draws.length - 1];
+    const headline = last ? h('div', { class: 'card skins-now' },
+      h('div', { class: 'muted' }, `Draw ${skins.draws.length} of 18`),
+      h('div', { class: 'big' }, `Hole ${last.hole}`),
+      last.winner ? h('div', {}, h('strong', {}, name(last.winner)), ` wins £${last.pot}`, last.manual ? '' : ` with ${last.best} pts`)
+        : h('div', {}, last.leaders.length > 1 && !last.manual ? `Tie on ${last.best} pts (${last.leaders.map(name).join(', ')}). ` : 'No winner. ', h('strong', {}, `£${last.pot} rolls on`))) : null;
+    const pick = (d) => {
+      const sel = h('select', { class: 'small' }, h('option', { value: '' }, 'Worked out from cards'), h('option', { value: '0', selected: st.manual[d.hole] === 0 }, 'No winner (rolls on)'),
+        scores.map((s) => s.player_id).sort((a, b) => name(a).localeCompare(name(b))).map((pid) => h('option', { value: pid, selected: Number(st.manual[d.hole]) === pid }, name(pid))));
+      sel.addEventListener('change', () => { if (sel.value === '') delete st.manual[d.hole]; else st.manual[d.hole] = Number(sel.value); keep(); render(); });
+      return sel;
+    };
+    const rows = skins.draws.map((d, i) => h('tr', {}, h('td', { class: 'num' }, i + 1), h('td', { class: 'num' }, d.hole), h('td', { class: 'num' }, `£${d.value}`), h('td', { class: 'num' }, `£${d.pot}`),
+      h('td', {}, d.winner ? h('strong', {}, name(d.winner)) : h('span', { class: 'muted' }, d.leaders.length > 1 && !d.manual ? `Tie on ${d.best}: ${d.leaders.length > 3 ? `${d.leaders.length} players` : d.leaders.map(name).join(', ')}` : 'No winner'),
+        d.winner && !d.manual ? h('span', { class: 'muted' }, ` (${d.best} pts)`) : null),
+      h('td', {}, pick(d))));
+    const done = st.order.length >= 18;
+    fill(skinsBox,
+      h('p', { class: 'muted', style: 'margin-top:0' }, potText(skins.values)),
+      headline,
+      !done ? h('div', { class: 'row' },
+        h('button', { onclick: () => draw(randomHole(st.order)) }, '🎲 Draw a hole'),
+        h('span', { class: 'muted' }, 'or'), callSel, h('button', { class: 'ghost small', onclick: () => draw(callSel.value ? Number(callSel.value) : null) }, 'Add')) : null,
+      done && skins.carry ? h('p', { class: 'flag' }, `£${skins.carry} wasn't won: the last hole drawn was tied, so there was nowhere left for it to roll on to.`) : null,
+      rows.length ? [
+        h('div', { class: 'scroll', style: 'overflow-x:auto;margin-top:8px' }, h('table', {},
+          h('thead', {}, h('tr', {}, h('th', { class: 'num' }, 'Draw'), h('th', { class: 'num' }, 'Hole'), h('th', { class: 'num' }, 'Worth'), h('th', { class: 'num' }, 'With roll-on'), h('th', {}, 'Result'), h('th', {}, 'Change'))),
+          h('tbody', {}, rows.reverse()))),
+        h('div', { class: 'row', style: 'margin-top:8px' },
+          h('button', { class: 'ghost small', onclick: async () => { const x = st.order.pop(); delete st.manual[x]; await keep(); render(); } }, 'Undo last draw'),
+          h('button', { class: 'danger small', onclick: async () => { if (!confirm('Clear the whole skins draw and start again?')) return; st.order = []; st.manual = {}; await keep(); render(); } }, 'Start the draw again'))] : null);
+  }
+  function potText(values) {
+    const total = values.reduce((a, b) => a + b, 0);
+    if (!total) return 'Enter how many players are in to set the skins pot.';
+    const hi = values[0], lo = values[17], nHi = values.filter((v) => v === hi).length;
+    return `Skins pot £${total}: ` + (hi === lo ? `£${hi} on every hole.` : `£${hi} a hole for the first ${nHi} holes drawn, then £${lo} a hole for the other ${18 - nHi}.`)
+      + ' Highest Stableford score on the hole drawn wins if nobody else has it; otherwise the money rolls on to the next hole drawn.';
+  }
+
+  // --- individual prizes
+  function prizeSection() {
+    const boxes = st.prizes.map((v, i) => {
+      const box = h('input', { type: 'number', min: 0, step: '0.5', style: 'width:5.5em', value: v || '' });
+      box.addEventListener('change', () => { st.prizes[i] = Number(box.value) || 0; render(); });
+      return h('div', {}, h('label', {}, ordinal(i + 1)), box);
+    });
+    fill(prizeBox, h('div', { class: 'row', style: 'align-items:flex-end' }, boxes,
+      h('button', { class: 'ghost small', onclick: () => { st.prizes.push(0); render(); } }, '+ Place'),
+      st.prizes.length > 1 ? h('button', { class: 'ghost small', onclick: () => { st.prizes.pop(); render(); } }, '− Place') : null),
+      h('p', { class: 'muted' }, 'Ties share the money for the places they cover (no countback): two on the top score each get half of 1st plus 2nd, and the next player is 3rd.'));
+  }
+
+  // --- totals per player
+  function tableSection({ skins, rows }) {
+    const sum = (k) => rows.reduce((n, r) => n + (k === 'skins' ? r.skins.amount : r[k]), 0);
+    const otherBox = (r) => {
+      const box = h('input', { type: 'number', step: '0.5', style: 'width:5em', value: st.other[r.pid] || '' });
+      box.addEventListener('change', () => { if (Number(box.value)) st.other[r.pid] = Number(box.value); else delete st.other[r.pid]; render(); });
+      return box;
+    };
+    const m = (n) => (n ? money(n) : '');
+    fill(tableBox, h('div', { class: 'scroll', style: 'overflow-x:auto' }, h('table', {},
+      h('thead', {}, h('tr', {}, h('th', {}, 'Player'), h('th', { class: 'num' }, 'Pts'), h('th', { class: 'num' }, 'Team'), h('th', { class: 'num' }, 'Prize'), h('th', { class: 'num' }, 'Skins'), h('th', {}, 'Other'), h('th', { class: 'num' }, 'Total'))),
+      h('tbody', {}, rows.map((r) => h('tr', {}, h('td', {}, name(r.pid)), h('td', { class: 'num' }, r.s.total), h('td', { class: 'num' }, m(r.team)),
+        h('td', { class: 'num' }, r.prize ? [m(r.prize), h('div', { class: 'muted', style: 'font-size:.8rem' }, r.pos)] : ''),
+        h('td', { class: 'num' }, r.skins.count ? [m(r.skins.amount), h('div', { class: 'muted', style: 'font-size:.8rem' }, `hole${r.skins.count > 1 ? 's' : ''} ${r.skins.holes.join(', ')}`)] : ''),
+        h('td', {}, otherBox(r)), h('td', { class: 'num' }, h('strong', {}, m(r.total))))),
+      h('tr', { class: 'avg' }, h('td', {}, 'Total'), h('td', {}), h('td', { class: 'num' }, m(sum('team'))), h('td', { class: 'num' }, m(sum('prize'))), h('td', { class: 'num' }, m(sum('skins'))),
+        h('td', { class: 'num' }, m(sum('other'))), h('td', { class: 'num' }, h('strong', {}, money(sum('total')))))))),
+      st.order.length < 18 && skins.total ? h('p', { class: 'muted' }, `Skins: ${st.order.length} of 18 holes drawn so far, £${skins.total - skins.draws.reduce((n, d) => n + d.value, 0) + skins.carry} still to play for.`) : null);
+  }
+
+  async function save() {
+    const { skins, rows } = calc();
+    if (st.order.length < 18 && skins.total && !confirm(`Only ${st.order.length} of 18 skins holes have been drawn. Save the winnings so far?`)) return;
+    try {
+      await q(db.from('events').update({ winnings: { ...st } }).eq('id', id));
+      const out = rows.map((r) => ({ event_id: id, player_id: r.pid, earnings: r.total, skins: r.skins.count, team_win: r.team > 0,
+        winnings: { team: r.team, prize: r.prize, pos: r.pos || null, skins: r.skins.amount, skin_holes: r.skins.holes, other: r.other } }));
+      await q(db.from('results').upsert(out, { onConflict: 'event_id,player_id' }));
+      toast('Winnings saved');
+    } catch (e) { fail(needsWinningsSql(e)); }
+  }
+
+  function render() {
+    const c = calc();
+    prizeSection(); skinsSection(c.skins); tableSection(c);
+  }
+
+  const wrap = h('div', {},
+    h('a', { href: `#/admin/e/${id}` }, '← Back to the event'),
+    h('div', { class: 'row spread' }, h('h1', {}, `Winnings · ${ev.title || ev.course}`), h('button', { class: 'ghost small', onclick: () => wrap.classList.toggle('present') }, 'Big screen')),
+    h('div', { class: 'muted' }, `${fmtDate(ev.event_date)} · ${scores.length} scores in`),
+    resultsHidden(ev) ? hiddenBanner() : null,
+    h('div', { class: 'row', style: 'margin-top:10px' }, h('span', {}, 'Players in the skins:'), playersBox),
+    h('h2', {}, '🎲 Skins'), skinsBox,
+    h('h2', {}, `Team game (£${TEAM_PRIZE} each)`), h('div', { class: 'row' }, teamSel, h('span', { class: 'muted' }, `scored by ${standings.game.name}`)),
+    h('h2', {}, 'Individual prizes'), prizeBox,
+    h('h2', {}, 'Winnings'), tableBox,
+    h('div', { style: 'margin-top:12px' }, h('button', { onclick: save }, 'Save winnings')),
+    h('p', { class: 'muted' }, 'Saving puts each player\'s total on the Results page and in their season earnings. You can come back and change it at any time.'));
+  show(wrap);
+  render();
 }
 
 async function adminPlayers() {
