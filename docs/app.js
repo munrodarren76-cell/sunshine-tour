@@ -882,6 +882,7 @@ async function appearancesPage() {
 async function handicapsPage() {
   const plist = (await players(true)).filter((p) => p.active);
   show(h('h1', {}, 'Handicaps'),
+    h('p', {}, ext('files/2026-handicap-review.pdf', '2026 End of Season Handicap Review'), h('span', { class: 'muted' }, ' – where handicaps are assessed ahead of the new season.')),
     h('table', {}, h('thead', {}, h('tr', {}, h('th', {}, 'Player'), h('th', { class: 'num' }, 'Handicap'))),
       h('tbody', {}, plist.map((p) => h('tr', { class: p.id === me.id ? 'me' : '' }, h('td', {}, p.name), h('td', { class: 'num' }, formatHandicap(p.handicap)))))));
 }
