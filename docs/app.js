@@ -919,11 +919,11 @@ async function isAdmin() {
   return rows.length > 0;
 }
 
-async function adminPage(sub, id) {
+async function adminPage(sub, id, extra) {
   if (!(await isAdmin())) return loginView();
   if (sub === 'e' && id) return adminEvent(Number(id));
   if (sub === 'players') return adminPlayers();
-  if (sub === 'w' && id) return winningsPage(Number(id));
+  if (sub === 'w' && id) return winningsPage(Number(id), extra === 'print');
   const evs = await q(db.from('events').select('*').order('event_date', { ascending: false }).limit(40));
   const f = {
     date: h('input', { type: 'date', value: today() }), course: h('input', { value: 'WWGC' }), title: h('input', { placeholder: 'e.g. Christmas Meet' }),
@@ -1297,7 +1297,7 @@ async function adminEvent(id) {
 // The draw, prize amounts and extras are kept on the event (events.winnings) as they go.
 const needsWinningsSql = (e) => /winnings/.test(e?.message || '') ? new Error('Run winnings.sql once in Supabase > SQL Editor first (see the README).') : e;
 
-async function winningsPage(id) {
+async function winningsPage(id, print = false) {
   const [ev] = await q(db.from('events').select('*').eq('id', id));
   if (!ev) return show(h('p', {}, 'Event not found.'));
   const [plist, bks, scores, results, cards] = await Promise.all([
@@ -1477,8 +1477,51 @@ async function winningsPage(id) {
     prizeSection(); skinsSection(c.skins); tableSection(c);
   }
 
+  // A sheet to print and take to the event, laid out like the old Skins Payout tab: the skins
+  // money for each draw, the groups for the team game, and the prize places. Anything the app
+  // already knows is filled in; the rest is left blank to write on.
+  function printSheet() {
+    const { skins, rows } = calc();
+    const { sheet, amounts, teamEach } = pay();
+    const blank = (n) => Array.from({ length: n }, () => h('td', {}, ''));
+    const drawRows = skins.values.map((v, i) => {
+      const d = skins.draws[i];
+      return h('tr', {}, h('td', { class: 'num' }, i + 1), h('td', { class: 'num' }, `£${v}`),
+        d ? [h('td', { class: 'num' }, d.hole), h('td', { class: 'num' }, d.best), h('td', {}, d.winner ? name(d.winner) : 'Rolls on'), h('td', { class: 'num' }, d.winner ? `£${d.pot}` : '')] : blank(4));
+    });
+    const extra = skins.draws.slice(18).map((d, i) => h('tr', {}, h('td', { class: 'num' }, `+${i + 1}`), h('td', { class: 'num' }, '£0'),
+      h('td', { class: 'num' }, d.hole), h('td', { class: 'num' }, d.best), h('td', {}, d.winner ? name(d.winner) : 'Rolls on'), h('td', { class: 'num' }, d.winner ? `£${d.pot}` : '')));
+    const wonTotal = Object.values(skins.won).reduce((n, w) => n + w.amount, 0);
+    const teams = slotsInTeeOrder(ev).filter((x) => groupSlots.includes(x)).map((slot) => {
+      const t = standings.list.find((x) => x.slot === slot);
+      const names = bks.filter((b) => b.slot === slot).map((b) => name(b.player_id));
+      const won = st.team === slot;
+      return h('tr', {}, h('td', {}, teeTime(ev, slot), h('div', { class: 'muted' }, `Group ${groupLetter(ev, slot)}`)), h('td', {}, names.join(', ')),
+        h('td', { class: 'num' }, t ? t.total : ''), h('td', { class: 'num' }, won && teamEach ? `${money(teamEach)} each` : ''));
+    });
+    const placed = rows.filter((r) => r.prize).sort((a, b) => b.prize - a.prize || b.s.total - a.s.total);
+    const places = amounts.map((a, i) => {
+      const r = placed[i];
+      return h('tr', {}, h('td', {}, ordinal(i + 1)), h('td', { class: 'num' }, `£${a}`), r ? [h('td', {}, name(r.pid), r.pos.startsWith('=') ? ' (tie)' : ''), h('td', { class: 'num' }, r.s.total), h('td', { class: 'num' }, money(r.prize))] : blank(3));
+    });
+    show(h('div', { class: 'printsheet' },
+      h('div', { class: 'row noprint', style: 'margin-bottom:10px' }, h('a', { class: 'btn ghost', href: `#/admin/w/${id}` }, '← Back to winnings'), h('button', { onclick: () => window.print() }, '🖨 Print')),
+      h('h1', {}, `Skins Payout · ${ev.title || ev.course}`),
+      h('p', {}, `${fmtDate(ev.event_date)} · ${st.players} players · £3 × ${st.players} = ${money(3 * st.players)} · skins pot £${skins.total}`),
+      h('div', { class: 'sheetcols' },
+        h('div', {}, h('h2', {}, 'Skins'),
+          h('table', { class: 'lined' }, h('thead', {}, h('tr', {}, h('th', { class: 'num' }, '#'), h('th', { class: 'num' }, 'Money'), h('th', { class: 'num' }, 'Hole'), h('th', { class: 'num' }, 'Score'), h('th', {}, 'Winner'), h('th', { class: 'num' }, 'Won'))),
+            h('tbody', {}, drawRows, extra, h('tr', {}, h('td', {}), h('td', { class: 'num' }, h('strong', {}, `£${skins.total}`)), h('td', { colspan: 3 }, h('strong', {}, 'Total')), h('td', { class: 'num' }, h('strong', {}, wonTotal ? `£${wonTotal}` : '')))))),
+        h('div', {}, h('h2', {}, `Team game${sheet ? ` (pot £${sheet.team} for a ${sheet.size}-ball)` : ''}`),
+          h('table', { class: 'lined' }, h('thead', {}, h('tr', {}, h('th', {}, 'Tee'), h('th', {}, 'Players'), h('th', { class: 'num' }, 'Score'), h('th', { class: 'num' }, 'Money'))), h('tbody', {}, teams)),
+          h('h2', {}, 'Prizes'),
+          h('table', { class: 'lined' }, h('thead', {}, h('tr', {}, h('th', {}, 'Place'), h('th', { class: 'num' }, 'Prize'), h('th', {}, 'Player'), h('th', { class: 'num' }, 'Pts'), h('th', { class: 'num' }, 'Paid'))), h('tbody', {}, places)))),
+      h('p', { class: 'muted' }, 'Ties share the money for the places they cover, no countback. Skins: a unique highest Stableford score on the hole drawn wins; otherwise the money rolls on.')));
+  }
+  if (print) return printSheet();
+
   const wrap = h('div', {},
-    h('a', { href: `#/admin/e/${id}` }, '← Back to the event'),
+    h('div', { class: 'row spread' }, h('a', { href: `#/admin/e/${id}` }, '← Back to the event'), h('a', { class: 'btn ghost small', href: `#/admin/w/${id}/print` }, '🖨 Printable sheet')),
     h('div', { class: 'row spread' }, h('h1', {}, `Winnings · ${ev.title || ev.course}`), h('button', { class: 'ghost small', onclick: () => wrap.classList.toggle('present') }, 'Big screen')),
     h('div', { class: 'muted' }, `${fmtDate(ev.event_date)} · ${scores.length} scores in`),
     resultsHidden(ev) ? hiddenBanner() : null,
@@ -1573,7 +1616,7 @@ async function route() {
     else if (parts[0] === 'history') await historyPage(parts[1]);
     else if (parts[0] === 'holes') await holesPage(parts[1] || 'best');
     else if (parts[0] === 'club') clubPage(parts[1], parts[2]);
-    else if (parts[0] === 'admin') await adminPage(parts[1], parts[2]);
+    else if (parts[0] === 'admin') await adminPage(parts[1], parts[2], parts[3]);
     else if (parts[0] === 'events') await homePage();
     else welcomePage();
   } catch (e) {
