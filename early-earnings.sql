@@ -18,6 +18,9 @@ drop policy if exists read_all on early_earnings;  create policy read_all on ear
 drop policy if exists admin_all on early_earnings; create policy admin_all on early_earnings for all using (is_admin()) with check (is_admin());
 grant select, insert, update, delete on early_earnings to anon, authenticated;
 
+-- An earlier draft put 2016-17 "Brown" under Brown,Al; it is Browner.
+delete from early_earnings where player = 'Brown,Al' and season in (2016, 2017);
+
 insert into early_earnings (player, season, earnings) values
   ('Adams', 2018, 5.00),
   ('Agate', 2019, 1.00),
@@ -41,9 +44,9 @@ insert into early_earnings (player, season, earnings) values
   ('Brand', 2017, 64.00),
   ('Brand', 2016, 89.50),
   ('Bridle', 2018, 9.00),
-  ('Brown,Al', 2017, 51.67),
-  ('Brown,Al', 2016, 83.50),
   ('Browner', 2018, 70.66),
+  ('Browner', 2017, 51.67),
+  ('Browner', 2016, 83.50),
   ('Colsie', 2018, 6.00),
   ('Colsie', 2017, 1.50),
   ('Cooper,D', 2018, 20.00),
