@@ -814,14 +814,15 @@ async function holesPage(tab = 'best') {
   const hr = rounds.filter((r) => r.holes);
   const courseSel = courseSelect(hr, { all: false, holesOnly: true });
   const root = h('div');
-  const tabs = h('div', { class: 'tabs' }, [['best', 'Best on each hole'], ['played', 'How the course played']].map(([k, label]) =>
+  const tabs = h('div', { class: 'tabs' }, [['best', 'Best on each hole'], ['played', 'How the course played'], ['dots', 'Blobs']].map(([k, label]) =>
     h('a', { href: `#/holes/${k}`, class: k === tab ? 'on' : '' }, label)));
   const minApps = h('input', { type: 'number', min: '1', value: localStorage.getItem('sst_minapps') || '10', style: 'width:5em' });
-  const period = periodPicker(hr, render, { initial: tab === 'played' ? 'day' : '12m', days: tab === 'played' });
+  const period = periodPicker(hr, render, { initial: tab === 'played' ? 'day' : tab === 'dots' ? 'season' : '12m', days: tab === 'played' });
   period.fillDays(courseSel.value);
   courseSel.addEventListener('change', () => { period.fillDays(courseSel.value); render(); });
   minApps.addEventListener('change', () => { localStorage.setItem('sst_minapps', minApps.value); render(); });
   let sortBy = 'avg';
+  let dotSort = 'total';
   function render() {
     const [from, to] = period.range();
     const sel = hr.filter((r) => r.course === courseSel.value && r.round_date >= from && r.round_date <= to);
@@ -843,6 +844,43 @@ async function holesPage(tab = 'best') {
               h('td', { class: 'num' }, t.avg.toFixed(2)), h('td', { class: 'num muted' }, `${t.apps}`))))));
         })),
         h('p', { class: 'muted', style: 'font-size:.85rem' }, 'Each line: average Stableford points on the hole, then the number of rounds played. Only players with at least the minimum number of rounds count.'));
+    } else if (tab === 'dots') {
+      // Blobs (dot holes): how many times each player scored 0 points on each hole (the DotHoles tab of the season sheet).
+      const byPlayer = {};
+      sel.forEach((r) => { const d = (byPlayer[r.player] ||= { n: r.player, rounds: 0, holes: Array(18).fill(0) }); d.rounds++; r.holes.forEach((p, i) => { if (p === 0) d.holes[i]++; }); });
+      const rows = Object.values(byPlayer).map((d) => ({ ...d, total: d.holes.reduce((a, b) => a + b, 0) }));
+      const key = (d) => (dotSort === 'total' ? d.total : dotSort === 'avg' ? d.total / d.rounds : dotSort === 'name' ? 0 : d.holes[dotSort]);
+      rows.sort((x, y) => key(y) - key(x) || x.n.localeCompare(y.n));
+      const holeTotals = Array.from({ length: 18 }, (_, i) => rows.reduce((a, d) => a + d.holes[i], 0));
+      const grand = holeTotals.reduce((a, b) => a + b, 0);
+      const worst = Math.max(...holeTotals);
+      const th = (label, k, title) => h('th', { class: 'num' + (dotSort === k ? ' on' : ''), title }, h('a', { href: 'javascript:void 0', onclick: () => { dotSort = k; render(); } }, label));
+      const order = holeTotals.map((c, i) => i).sort((a, b) => holeTotals[b] - holeTotals[a] || a - b);
+      const info = (i) => (card?.par ? ` · par ${card.par[i]} · SI ${card.si[i]}` : '');
+      fill(root,
+        h('p', {}, `${grand} blobs in ${sel.length} rounds ${period.describe()} at ${courseSel.value}. `,
+          grand ? h('strong', {}, `Most blobbed hole: ${order[0] + 1} (${holeTotals[order[0]]} blobs, ${Math.round((100 * holeTotals[order[0]]) / sel.length)}% of rounds).`) : null),
+        h('h2', {}, 'Most blobbed holes'),
+        h('div', { class: 'holegrid' }, order.map((i) => {
+          const top = rows.filter((d) => d.holes[i]).sort((x, y) => y.holes[i] - x.holes[i] || x.rounds - y.rounds || x.n.localeCompare(y.n)).slice(0, 5);
+          return h('div', { class: 'card' }, h('div', { class: 'row spread' }, h('strong', {}, `Hole ${i + 1}`),
+              h('span', { class: 'muted', style: 'font-size:.85rem' }, `${holeTotals[i]} blobs · ${Math.round((100 * holeTotals[i]) / sel.length)}%${info(i)}`)),
+            top.length ? h('table', { class: 'mini' }, h('tbody', {}, top.map((t, k) => h('tr', { class: k === 0 ? 'lead' : '' }, h('td', {}, playerLink(t.n)),
+              h('td', { class: 'num' }, t.holes[i]), h('td', { class: 'num muted' }, `${t.rounds}`)))))
+              : h('p', { class: 'muted', style: 'margin:4px 0 0' }, 'No blobs'));
+        })),
+        h('p', { class: 'muted', style: 'font-size:.85rem' }, 'Each line: blobs on the hole, then rounds played in this time. % is the share of rounds that blobbed the hole.'),
+        h('h2', {}, 'Blobs by player'),
+        h('div', { class: 'scroll', style: 'overflow-x:auto' }, h('table', { class: 'cards dots' },
+          h('thead', {}, h('tr', {}, h('th', {}, h('a', { href: 'javascript:void 0', onclick: () => { dotSort = 'name'; render(); } }, 'Player')),
+            th('Blobs', 'total'), th('Rds', 'avg', 'Rounds played. Tap to sort by blobs per round.'),
+            holeTotals.map((_, i) => th(String(i + 1), i, card?.par ? `Par ${card.par[i]}, SI ${card.si[i]}` : '')))),
+          h('tbody', {},
+            (dotSort === 'name' ? [...rows].sort((x, y) => x.n.localeCompare(y.n)) : rows).map((d) => h('tr', {}, h('td', {}, playerLink(d.n)), h('td', { class: 'num' }, h('strong', {}, d.total)),
+              h('td', { class: 'num muted' }, d.rounds), d.holes.map((c) => h('td', { class: 'num' + (c ? '' : ' muted') }, c)))),
+            h('tr', { class: 'avg' }, h('td', {}, 'Totals'), h('td', { class: 'num' }, grand), h('td', {}, ''),
+              holeTotals.map((c) => h('td', { class: 'num' + (c === worst && c ? ' best' : '') }, c)))))),
+        h('p', { class: 'muted', style: 'font-size:.85rem' }, 'A blob is a hole where you scored 0 points (the dot holes in the old sheet). Most blobs first: tap a heading to sort by it. The highlighted total is the most blobbed hole.'));
     } else {
       const parTotal = card?.par ? card.par.reduce((a, b) => a + b, 0) : null;
       const rows = holeAvg.map((a, i) => ({ hole: i + 1, a, par: card?.par?.[i], si: card?.si?.[i] }));
@@ -960,7 +998,7 @@ async function adminPage(sub, id, extra) {
       h('label', {}, 'Notes'), f.notes, h('div', { style: 'margin-top:10px' }, h('button', { onclick: create }, 'Create event'))),
     h('div', { class: 'card' }, h('h2', { style: 'margin-top:0' }, 'Copy for Google Sheets'),
       h('p', { class: 'muted', style: 'margin-top:0' }, 'Downloads a file of every score (same columns as the old results sheet) or every player\'s handicap. In Google Sheets use File, Import, Upload.'),
-      h('div', { class: 'row' }, h('button', { class: 'ghost', onclick: exportScores }, 'Download all scores'), h('button', { class: 'ghost', onclick: exportPlayers }, 'Download players and handicaps')))));
+      h('div', { class: 'row' }, h('button', { class: 'ghost', onclick: exportScores }, 'Download all scores'), h('button', { class: 'ghost', onclick: exportPlayers }, 'Download players and handicaps'))));
 }
 
 // ---------- export for Google Sheets ----------
