@@ -19,7 +19,7 @@ drop policy if exists admin_all on early_earnings; create policy admin_all on ea
 grant select, insert, update, delete on early_earnings to anon, authenticated;
 
 insert into early_earnings (player, season, earnings) values
-  ('Adams', 2018, 13.00),
+  ('Adams', 2018, 5.00),
   ('Agate', 2019, 1.00),
   ('Agate', 2018, 48.50),
   ('Agate', 2017, 36.00),
