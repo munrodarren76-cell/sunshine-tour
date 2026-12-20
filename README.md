@@ -27,7 +27,7 @@ alter table events add column if not exists team_game text not null default 'tot
 
 ## Blobs (dot holes)
 
-Course stats > Blobs counts every hole scored 0 points, from the same rounds as the other course stats, so it replaces the DotHoles tab of the season sheet. Pick a season, the last 12 months, all time or a start date. It shows the most blobbed holes with the players who blobbed each one most, and a table of every player's blobs on each hole.
+Course stats > Blobs & points counts every hole scored 0 points (a blob), or 1, 2, 3, 4 or 5+ points if you change the points box, from the same rounds as the other course stats, so it replaces the DotHoles tab of the season sheet. Pick a season, the last 12 months, all time or a start date. It shows the most blobbed holes with the players who blobbed each one most, and a table of every player's blobs on each hole.
 
 ## History and charts
 
