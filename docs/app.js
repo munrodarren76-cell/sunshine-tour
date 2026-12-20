@@ -932,6 +932,12 @@ async function adminPage(sub, id, extra) {
     tee10: h('input', { type: 'time', value: '09:30' }), groups10: h('input', { type: 'number', value: 0, min: 0, max: 26 }), notes: h('input', { placeholder: 'Optional message for players' }),
     game: gameSelect(DEFAULT_GAME),
   };
+  // The event the organiser is most likely to edit goes first: the soonest one still to come,
+  // or the most recent if nothing is booked yet. The new event form sits at the bottom.
+  const next = evs.filter((e) => e.event_date >= today()).pop() || evs[0];
+  const others = evs.filter((e) => e !== next);
+  const eventLink = (e, big) => h('a', { href: `#/admin/e/${e.id}`, class: 'card row spread', style: 'text-decoration:none;color:inherit' + (big ? ';border:2px solid var(--green)' : '') },
+    h('span', {}, big ? h('strong', {}, `${fmtDate(e.event_date)} · ${e.title || e.course}`) : `${fmtDate(e.event_date)} · ${e.title || e.course}`), h('span', { class: 'pill' }, e.status));
   async function create() {
     try {
       const [row] = await q(db.from('events').insert({ event_date: f.date.value, course: f.course.value.trim() || 'WWGC', title: f.title.value.trim() || null,
@@ -944,6 +950,8 @@ async function adminPage(sub, id, extra) {
     h('div', { class: 'row spread' }, h('h1', {}, 'Organiser'), h('div', { class: 'row' },
       h('a', { class: 'btn ghost small', href: '#/admin/players' }, 'Players'),
       h('button', { class: 'ghost small', onclick: async () => { await db.auth.signOut(); route(); } }, 'Log out'))),
+    next ? [h('h2', {}, next.event_date >= today() ? 'Next event' : 'Latest event'), eventLink(next, true)] : null,
+    others.length ? [h('h2', {}, 'Other events'), others.map((e) => eventLink(e))] : null,
     h('div', { class: 'card' }, h('h2', { style: 'margin-top:0' }, 'New event'),
       h('div', { class: 'row' }, h('div', {}, h('label', {}, 'Date'), f.date), h('div', {}, h('label', {}, 'Course'), f.course), h('div', {}, h('label', {}, 'Title'), f.title)),
       h('div', { class: 'row' }, h('div', {}, h('label', {}, '1st tee: first time'), f.tee), h('div', {}, h('label', {}, '1st tee: tee times'), f.groups), h('div', {}, h('label', {}, 'Minutes apart'), f.interval)),
@@ -952,10 +960,7 @@ async function adminPage(sub, id, extra) {
       h('label', {}, 'Notes'), f.notes, h('div', { style: 'margin-top:10px' }, h('button', { onclick: create }, 'Create event'))),
     h('div', { class: 'card' }, h('h2', { style: 'margin-top:0' }, 'Copy for Google Sheets'),
       h('p', { class: 'muted', style: 'margin-top:0' }, 'Downloads a file of every score (same columns as the old results sheet) or every player\'s handicap. In Google Sheets use File, Import, Upload.'),
-      h('div', { class: 'row' }, h('button', { class: 'ghost', onclick: exportScores }, 'Download all scores'), h('button', { class: 'ghost', onclick: exportPlayers }, 'Download players and handicaps'))),
-    h('h2', {}, 'Events'),
-    evs.map((e) => h('a', { href: `#/admin/e/${e.id}`, class: 'card row spread', style: 'text-decoration:none;color:inherit' },
-      h('span', {}, `${fmtDate(e.event_date)} · ${e.title || e.course}`), h('span', { class: 'pill' }, e.status))));
+      h('div', { class: 'row' }, h('button', { class: 'ghost', onclick: exportScores }, 'Download all scores'), h('button', { class: 'ghost', onclick: exportPlayers }, 'Download players and handicaps')))));
 }
 
 // ---------- export for Google Sheets ----------
