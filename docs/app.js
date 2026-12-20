@@ -822,7 +822,7 @@ async function holesPage(tab = 'best') {
   courseSel.addEventListener('change', () => { period.fillDays(courseSel.value); render(); });
   minApps.addEventListener('change', () => { localStorage.setItem('sst_minapps', minApps.value); render(); });
   let sortBy = 'avg';
-  let dotSort = 'total';
+  let dotSort = 'total', dotAsc = false;
   // Which points score the Blobs tab counts: 0 is a blob, like the editable 0 at the top of the old DotHoles tab.
   const ptsSel = h('select', { 'aria-label': 'Points scored' }, [['0', '0 points (blobs)'], ['1', '1 point'], ['2', '2 points'], ['3', '3 points'], ['4', '4 points'], ['5', '5 points or more']]
     .map(([v, t]) => h('option', { value: v }, t)));
@@ -859,12 +859,15 @@ async function holesPage(tab = 'best') {
       const byPlayer = {};
       sel.forEach((r) => { const d = (byPlayer[r.player] ||= { n: r.player, rounds: 0, holes: Array(18).fill(0) }); d.rounds++; r.holes.forEach((p, i) => { if (p != null && hit(p)) d.holes[i]++; }); });
       const rows = Object.values(byPlayer).map((d) => ({ ...d, total: d.holes.reduce((a, b) => a + b, 0) }));
-      const key = (d) => (dotSort === 'total' ? d.total : dotSort === 'avg' ? d.total / d.rounds : dotSort === 'name' ? 0 : d.holes[dotSort]);
-      rows.sort((x, y) => key(y) - key(x) || x.n.localeCompare(y.n));
+      const key = (d) => (dotSort === 'total' ? d.total : dotSort === 'avg' ? d.total / d.rounds : dotSort === 'rounds' ? d.rounds : d.holes[dotSort]);
+      const sorted = dotSort === 'name' ? [...rows].sort((x, y) => x.n.localeCompare(y.n) * (dotAsc ? -1 : 1))
+        : [...rows].sort((x, y) => (dotAsc ? key(x) - key(y) : key(y) - key(x)) || y.rounds - x.rounds || x.n.localeCompare(y.n));
       const holeTotals = Array.from({ length: 18 }, (_, i) => rows.reduce((a, d) => a + d.holes[i], 0));
       const grand = holeTotals.reduce((a, b) => a + b, 0);
       const worst = Math.max(...holeTotals);
-      const th = (label, k, title) => h('th', { class: 'num' + (dotSort === k ? ' on' : ''), title }, h('a', { href: 'javascript:void 0', onclick: () => { dotSort = k; render(); } }, label));
+      const sortBy = (k) => { dotAsc = dotSort === k ? !dotAsc : false; dotSort = k; render(); };
+      const arrow = (k) => (dotSort === k ? (dotAsc ? ' ▲' : ' ▼') : '');
+      const th = (label, k, title) => h('th', { class: 'num' + (dotSort === k ? ' on' : ''), title }, h('a', { href: 'javascript:void 0', onclick: () => sortBy(k) }, label + arrow(k)));
       const order = holeTotals.map((c, i) => i).sort((a, b) => holeTotals[b] - holeTotals[a] || a - b);
       const info = (i) => (card?.par ? ` · par ${card.par[i]} · SI ${card.si[i]}` : '');
       const pct = (c) => { const v = (100 * c) / sel.length; return (v && v < 1 ? v.toFixed(1) : Math.round(v)) + '%'; };
@@ -883,15 +886,15 @@ async function holesPage(tab = 'best') {
         h('p', { class: 'muted', style: 'font-size:.85rem' }, `Each line: ${many} on the hole, then rounds played in this time. % is the share of all rounds.`),
         h('h2', {}, `${Many} by player`),
         h('div', { class: 'scroll', style: 'overflow-x:auto' }, h('table', { class: 'cards dots' },
-          h('thead', {}, h('tr', {}, h('th', {}, h('a', { href: 'javascript:void 0', onclick: () => { dotSort = 'name'; render(); } }, 'Player')),
-            th(Many.replace('-pointers', 's'), 'total'), th('Rds', 'avg', `Rounds played. Tap to sort by ${many} per round.`),
+          h('thead', {}, h('tr', {}, h('th', {}, h('a', { href: 'javascript:void 0', onclick: () => sortBy('name') }, 'Player' + arrow('name'))),
+            th(Many.replace('-pointers', 's'), 'total'), th('Rds', 'rounds', 'Rounds played'), th('Per rd', 'avg', `${Many} per round`),
             holeTotals.map((_, i) => th(String(i + 1), i, card?.par ? `Par ${card.par[i]}, SI ${card.si[i]}` : '')))),
           h('tbody', {},
-            (dotSort === 'name' ? [...rows].sort((x, y) => x.n.localeCompare(y.n)) : rows).map((d) => h('tr', {}, h('td', {}, playerLink(d.n)), h('td', { class: 'num' }, h('strong', {}, d.total)),
-              h('td', { class: 'num muted' }, d.rounds), d.holes.map((c) => h('td', { class: 'num' + (c ? '' : ' muted') }, c)))),
-            h('tr', { class: 'avg' }, h('td', {}, 'Totals'), h('td', { class: 'num' }, grand), h('td', {}, ''),
+            sorted.map((d) => h('tr', {}, h('td', {}, playerLink(d.n)), h('td', { class: 'num' }, h('strong', {}, d.total)),
+              h('td', { class: 'num muted' }, d.rounds), h('td', { class: 'num' }, (d.total / d.rounds).toFixed(2)), d.holes.map((c) => h('td', { class: 'num' + (c ? '' : ' muted') }, c)))),
+            h('tr', { class: 'avg' }, h('td', {}, 'Totals'), h('td', { class: 'num' }, grand), h('td', { class: 'num muted' }, sel.length), h('td', { class: 'num' }, (grand / sel.length).toFixed(2)),
               holeTotals.map((c) => h('td', { class: 'num' + (c === worst && c ? ' best' : '') }, c)))))),
-        h('p', { class: 'muted', style: 'font-size:.85rem' }, `${want === 0 ? 'A blob is a hole scored 0 points (the dot holes in the old sheet). ' : ''}Most ${many} first: tap a heading to sort by it. The highlighted total is the hole with the most. Change the points scored at the top to count 1, 2, 3, 4 or 5-pointers instead.`));
+        h('p', { class: 'muted', style: 'font-size:.85rem' }, `${want === 0 ? 'A blob is a hole scored 0 points (the dot holes in the old sheet). ' : ''}Most ${many} first. Tap a heading to sort by it, and tap it again to turn the order round. Per rd is ${many} per round played. The highlighted total is the hole with the most. Change the points scored at the top to count 1, 2, 3, 4 or 5-pointers instead.`));
     } else {
       const parTotal = card?.par ? card.par.reduce((a, b) => a + b, 0) : null;
       const rows = holeAvg.map((a, i) => ({ hole: i + 1, a, par: card?.par?.[i], si: card?.si?.[i] }));
