@@ -1309,8 +1309,9 @@ async function winningsPage(id, print = false) {
   const slotOf = Object.fromEntries(bks.map((b) => [b.player_id, b.slot]));
   const saved = ev.winnings || {};
   const st = {
-    // Before any cards are in, everyone signed up; after that, everyone with a card.
-    players: saved.players ?? (scores.length || bks.length),
+    // Everyone signed up (or everyone with a card, if more), unless the organiser has typed a number in.
+    playersSet: !!saved.playersSet,
+    players: saved.playersSet ? saved.players : Math.max(scores.length, bks.length),
     // Prize amounts come from the paysheet unless the organiser has typed their own in.
     custom: !!saved.custom,
     prizes: saved.prizes?.length ? [...saved.prizes] : [0, 0, 0, 0],
@@ -1363,7 +1364,7 @@ async function winningsPage(id, print = false) {
 
   // --- players paying in and the skins pot
   const playersBox = h('input', { type: 'number', min: 0, step: 1, style: 'width:5em', value: st.players });
-  playersBox.addEventListener('change', () => { st.players = Number(playersBox.value) || 0; keep(); render(); });
+  playersBox.addEventListener('change', () => { st.players = Number(playersBox.value) || 0; st.playersSet = true; keep(); render(); });
   const prizeBox = h('div');
   const skinsBox = h('div');
   const tableBox = h('div');
@@ -1546,7 +1547,7 @@ async function winningsPage(id, print = false) {
     const preDraw = !plan && !st.order.length && planReady ? h('div', { class: 'card noprint' }, 'The holes haven\'t been drawn yet. ',
       h('button', { class: 'small', onclick: async () => { await savePlan(shuffledHoles()); printSheet(); } }, '🎲 Pre-draw all 18 holes')) : null;
     const countBox = h('input', { type: 'number', min: 0, style: 'width:5em', value: st.players });
-    countBox.addEventListener('change', async () => { st.players = Number(countBox.value) || 0; await keep(); printSheet(); });
+    countBox.addEventListener('change', async () => { st.players = Number(countBox.value) || 0; st.playersSet = true; await keep(); printSheet(); });
     show(h('div', { class: 'printsheet' },
       h('div', { class: 'row noprint', style: 'margin-bottom:10px' }, h('a', { class: 'btn ghost', href: `#/admin/w/${id}` }, '← Back to winnings'), h('button', { onclick: () => window.print() }, '🖨 Print'),
         h('span', {}, 'Players:'), countBox, h('span', { class: 'muted' }, `${bks.length} signed up, ${scores.length} cards in`)),
