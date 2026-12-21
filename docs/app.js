@@ -5,6 +5,7 @@ import { TEAM_GAMES, DEFAULT_GAME, teamGame, teamScore, ghostCard } from './team
 import { PAYSHEET, TEAM_PRIZE, paysheet, sharePrizes, playSkins, randomHole, holesLeft, canDraw, shuffledHoles, SKINS_ALLOWANCES, skinsAllowance, skinsHoles } from './winnings.js';
 import { buildWriteUp, holeScore } from './writeup.js';
 import { HONOURS, REPORTS, RYDER_STATS_SHEET, RYDER_CUP, SUMMER_TOURS, GALLERY, SPREADSHEETS, sheet, drive } from './archive.js';
+import { CALENDAR } from './calendar.js';
 
 const db = createClient(SUPABASE_URL, SUPABASE_ANON_KEY);
 const app = document.getElementById('app');
@@ -990,6 +991,7 @@ async function adminPage(sub, id, extra) {
   if (!(await isAdmin())) return loginView();
   if (sub === 'e' && id) return adminEvent(Number(id));
   if (sub === 'players') return adminPlayers();
+  if (sub === 'calendar') return adminCalendar();
   if (sub === 'w' && id) return winningsPage(Number(id), extra === 'print');
   if (sub === 'r' && id) return writeUpPage(Number(id));
   const evs = await q(db.from('events').select('*').order('event_date', { ascending: false }).limit(40));
@@ -1017,6 +1019,7 @@ async function adminPage(sub, id, extra) {
   show(
     h('div', { class: 'row spread' }, h('h1', {}, 'Organiser'), h('div', { class: 'row' },
       h('a', { class: 'btn ghost small', href: '#/admin/players' }, 'Players'),
+      h('a', { class: 'btn ghost small', href: '#/admin/calendar' }, 'Calendar'),
       h('button', { class: 'ghost small', onclick: async () => { await db.auth.signOut(); route(); } }, 'Log out'))),
     next ? [h('h2', {}, next.event_date >= today() ? 'Next event' : 'Latest event'), eventLink(next, true)] : null,
     others.length ? [h('h2', {}, 'Other events'), others.map((e) => eventLink(e))] : null,
@@ -1991,6 +1994,101 @@ function clubPage(tab = 'honours', item) {
   show(h('h1', {}, 'Hall of Fame'), nav, body);
 }
 
+// ---------- season calendar ----------
+// Dates live in the calendar table (calendar.sql); the organiser edits them at #/admin/calendar.
+// Until that table is set up, the dates in calendar.js are shown instead.
+async function calendarRows() {
+  try {
+    const rows = await q(db.from('calendar').select('*').order('cal_date'));
+    if (rows.length) return { rows, live: true };
+  } catch (e) { console.error(e); }
+  const rows = Object.values(CALENDAR).flat().map(([cal_date, venue, note]) => ({ cal_date, venue, note }));
+  return { rows, live: false };
+}
+const venueName = (v) => (!v || v === 'WWGC' ? 'West Wilts' : v);
+
+async function calendarPage(yearArg) {
+  const [{ rows: all }, admin] = await Promise.all([calendarRows(), isAdmin().catch(() => false)]);
+  const years = [...new Set(all.map((r) => seasonOf(r.cal_date)))].sort((a, b) => b - a);
+  const year = years.includes(Number(yearArg)) ? Number(yearArg) : years.includes(seasonOf(today())) ? seasonOf(today()) : years[0];
+  const rows = all.filter((r) => seasonOf(r.cal_date) === year);
+  // Link a date to its event page once the organiser has created it.
+  let byDate = {};
+  if (rows.length) {
+    try {
+      const evs = await q(db.from('events').select('id,event_date,status').gte('event_date', rows[0].cal_date).lte('event_date', rows[rows.length - 1].cal_date));
+      byDate = Object.fromEntries(evs.map((e) => [e.event_date, e]));
+    } catch (e) { console.error(e); }
+  }
+  const now = today();
+  const next = rows.find((r) => r.cal_date >= now)?.cal_date;
+  const months = [];
+  for (const r of rows) {
+    const m = new Date(r.cal_date + 'T12:00:00').toLocaleDateString('en-GB', { month: 'long', year: 'numeric' });
+    if (!months.length || months[months.length - 1].m !== m) months.push({ m, rows: [] });
+    months[months.length - 1].rows.push(r);
+  }
+  const line = ({ cal_date: d, venue, note }) => {
+    const x = new Date(d + 'T12:00:00');
+    const ev = byDate[d];
+    const special = (venue && venue !== 'WWGC') || note;
+    const cls = ['cal-row', d < now ? 'past' : '', d === next ? 'next' : '', special ? 'special' : ''].filter(Boolean).join(' ');
+    const body = [
+      h('div', { class: 'cal-date' }, h('span', { class: 'cal-day' }, x.toLocaleDateString('en-GB', { weekday: 'short' })), h('strong', {}, x.getDate())),
+      h('div', { class: 'cal-what' },
+        h('div', {}, h('strong', {}, venueName(venue)), d === next ? h('span', { class: 'new' }, 'Next') : null),
+        note ? h('div', { class: 'muted' }, note) : null),
+      ev ? h('span', { class: 'pill ' + (ev.status === 'open' ? 'open' : '') }, ev.status === 'open' ? 'Sign up' : ev.status === 'final' ? 'Results' : 'Details') : null,
+    ];
+    return ev ? h('a', { href: `#/e/${ev.id}`, class: cls }, body) : h('div', { class: cls }, body);
+  };
+  show(
+    h('div', { class: 'row spread' }, h('h1', {}, year ? `${year} season calendar` : 'Calendar'), admin ? h('a', { class: 'btn ghost small', href: '#/admin/calendar' }, 'Edit calendar') : null),
+    years.length > 1 ? h('div', { class: 'tabs' }, years.map((y) => h('a', { href: `#/calendar/${y}`, class: y === year ? 'on' : '' }, seasonLabel(y)))) : null,
+    h('p', { class: 'muted' }, 'Thursdays at West Wilts unless shown otherwise. Away days and special events are highlighted. More dates will be added through the season.'),
+    rows.length ? months.map(({ m, rows: rs }) => [h('h2', {}, m), h('div', { class: 'card cal' }, rs.map(line))]) : h('p', {}, 'No dates yet.'),
+  );
+}
+
+async function adminCalendar() {
+  const { rows, live } = await calendarRows();
+  if (!live) {
+    return show(h('h1', {}, 'Edit calendar'),
+      h('p', {}, 'The calendar isn\'t set up in the database yet. In Supabase, open SQL Editor, paste in calendar.sql and press Run. Then come back to this page.'),
+      h('a', { class: 'btn ghost', href: '#/admin' }, 'Back'));
+  }
+  const save = async (id, date, venue, note) => {
+    if (!date.value) return toast('Pick a date');
+    try {
+      const row = { cal_date: date.value, venue: venue.value.trim() || 'WWGC', note: note.value.trim() || null };
+      if (id) await q(db.from('calendar').update(row).eq('id', id)); else await q(db.from('calendar').insert(row));
+      toast(id ? 'Date saved' : 'Date added'); route();
+    } catch (e) { fail(e); }
+  };
+  const editor = (r) => {
+    const date = h('input', { type: 'date', value: r?.cal_date || '' });
+    const venue = h('input', { value: r?.venue || 'WWGC', placeholder: 'WWGC', size: 14 });
+    const note = h('input', { value: r?.note || '', placeholder: 'e.g. Away day', size: 24 });
+    return h('div', { class: 'row cal-edit' }, date, venue, note,
+      h('button', { class: 'small', onclick: () => save(r?.id, date, venue, note) }, r ? 'Save' : 'Add date'),
+      r ? h('button', { class: 'danger small', onclick: async () => {
+        try { await q(db.from('calendar').delete().eq('id', r.id)); toast('Date removed'); route(); } catch (e) { fail(e); }
+      } }, 'Remove') : null);
+  };
+  const now = today();
+  const upcoming = rows.filter((r) => r.cal_date >= now);
+  const past = rows.filter((r) => r.cal_date < now);
+  show(
+    h('div', { class: 'row spread' }, h('h1', {}, 'Edit calendar'), h('div', { class: 'row' },
+      h('a', { class: 'btn ghost small', href: '#/calendar' }, 'View calendar'), h('a', { class: 'btn ghost small', href: '#/admin' }, 'Organiser'))),
+    h('div', { class: 'card' }, h('h2', { style: 'margin-top:0' }, 'Add a date'),
+      h('p', { class: 'muted', style: 'margin-top:0' }, 'Date, venue (leave as WWGC for home) and an optional note such as "Away day" or "Ryder Cup Doubles". Put "provisional" in the note if it isn\'t confirmed.'),
+      editor(null)),
+    h('h2', {}, 'Coming up'), h('div', { class: 'card' }, upcoming.length ? upcoming.map(editor) : h('p', { class: 'muted' }, 'No dates to come.')),
+    past.length ? [h('h2', {}, 'Already played'), h('div', { class: 'card' }, past.map(editor))] : null,
+  );
+}
+
 // ---------- router ----------
 async function route() {
   const parts = location.hash.replace(/^#\/?/, '').split('/');
@@ -2005,6 +2103,7 @@ async function route() {
     else if (parts[0] === 'club') clubPage(parts[1], parts[2]);
     else if (parts[0] === 'admin') await adminPage(parts[1], parts[2], parts[3]);
     else if (parts[0] === 'events') await homePage();
+    else if (parts[0] === 'calendar') await calendarPage(parts[1]);
     else welcomePage();
   } catch (e) {
     fail(e);

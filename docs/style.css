@@ -127,3 +127,17 @@ textarea { font:inherit; padding:8px 10px; border:1px solid var(--line); border-
 .sendout-email table { width:auto; border-radius:0; overflow:visible; background:none; }
 .sendout-email td { border-bottom:none; }
 .writeup-form input, .writeup-form textarea { display:block; width:100%; box-sizing:border-box; margin-top:4px; font:inherit; }
+.cal { padding:4px 6px; }
+.cal-row { display:flex; align-items:center; gap:12px; padding:8px; border-bottom:1px solid var(--line); color:inherit; text-decoration:none; border-radius:8px; }
+.cal-row:last-child { border-bottom:0; }
+.cal-row.special { background:#fff6dc; }
+.cal-row.next { outline:2px solid var(--green); }
+.cal-row.past { opacity:.55; }
+.cal-date { width:44px; text-align:center; line-height:1.1; flex:none; }
+.cal-date strong { font-size:1.3rem; display:block; }
+.cal-day { font-size:.75rem; color:var(--muted); text-transform:uppercase; }
+.cal-what { flex:1; }
+.cal-edit { padding:6px 0; border-bottom:1px solid var(--line); }
+.cal-edit:last-child { border-bottom:0; }
+.cal-edit input[type=text], .cal-edit input:not([type]) { width:150px; }
+.cal-edit input:nth-child(3) { flex:1; min-width:140px; width:auto; }
