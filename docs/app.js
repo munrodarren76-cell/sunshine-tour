@@ -1778,7 +1778,12 @@ async function winningsPage(id, print = false) {
       h('button', { class: 'small', onclick: async () => { await savePlan(shuffledHoles()); printSheet(); } }, '🎲 Pre-draw all 18 holes')) : null;
     const countBox = h('input', { type: 'number', min: 0, style: 'width:5em', value: st.players });
     countBox.addEventListener('change', async () => { st.players = Number(countBox.value) || 0; st.playersSet = true; await keep(); printSheet(); });
-    show(h('div', { class: 'printsheet' },
+    // Fit the whole sheet on one side of A4 (portrait): share the page height out between the
+    // rows of the taller column, so a big field gets shorter rows rather than a second page.
+    const leftRows = drawRows.length + extra.length + 2 + places.length + 1, rightRows = teams.length + 1;
+    const rowMm = Math.min(7.5, (240 - 16) / leftRows, (240 - 8) / rightRows);
+    const fit = `--rowh:${rowMm.toFixed(2)}mm;--sheetpt:${Math.min(9.5, Math.max(6.5, rowMm * 1.7)).toFixed(1)}pt`;
+    show(h('div', { class: 'printsheet', style: fit },
       h('div', { class: 'row noprint', style: 'margin-bottom:10px' }, h('a', { class: 'btn ghost', href: `#/admin/w/${id}` }, '← Back to winnings'), h('button', { onclick: () => window.print() }, '🖨 Print'),
         h('span', {}, 'Players:'), countBox, h('span', { class: 'muted' }, `${bks.length} signed up, ${scores.length} cards in`)),
       preDraw,
