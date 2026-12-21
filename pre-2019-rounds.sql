@@ -1,7 +1,7 @@
 -- Sunshine Tour: every scored round from 2013 to 27 December 2018, from the old Handicaps & Earnings spreadsheets.
 -- Paste into Supabase > SQL Editor and press Run, once, after history.sql. It is safe to run again.
 --
--- The round history used to start on 3 January 2019. This adds 2123 rounds over 220 days:
+-- The round history used to start on 3 January 2019. This adds 2121 rounds over 220 days:
 -- the 2013 to 2018 seasons and the 27 December 2018 round (in the 2019 sheet). 2013 is when the Sunshine Tour
 -- officially began, so the fun rounds of 2008 to 2012 are left out.
 -- The sheets have each player's total, new handicap and (from 2016) earnings, but no hole-by-hole scores and no
@@ -91,6 +91,7 @@ insert into history_rounds (round_date, player, total, new_hcap, earnings, prev_
   ('2013-07-11', 'Greatley,J', 34, 20.5, 0.00, 20.5, 'Sheet 2013'),
   ('2013-07-11', 'Munro', 39, 10.0, 0.00, 10.6, 'Sheet 2013'),
   ('2013-07-18', 'Munro', 33, 10.0, 0.00, 10.0, 'Darren, Dec 2026'),
+  ('2013-07-24', 'Munro', 32, 10.0, 0.00, 10.0, 'Placeholder'),
   ('2013-07-11', 'Murphy', 31, 10.6, 0.00, 10.5, 'Sheet 2013'),
   ('2013-07-11', 'Sutheran', 38, 23.9, 0.00, 24.7, 'Sheet 2013'),
   ('2013-07-11', 'Trimby', 34, 12.2, 0.00, 12.2, 'Sheet 2013'),
@@ -163,12 +164,9 @@ insert into history_rounds (round_date, player, total, new_hcap, earnings, prev_
   ('2013-10-31', 'Trimby', 32, 11.1, 0.00, 11.1, 'Sheet 2013'),
   ('2013-10-31', 'Warrington', 34, 16.4, 0.00, 16.4, 'Sheet 2013'),
   ('2013-10-31', 'Wyer', 21, 24.4, 0.00, 24.3, 'Sheet 2013'),
-  ('2013-12-27', 'Greatley,J', 30, 18.3, 0.00, 18.2, 'Sheet 2013'),
   ('2013-12-27', 'Munro', 32, 9.3, 0.00, 9.3, 'Sheet 2013'),
   ('2013-12-27', 'Sutheran', 22, 22.9, 0.00, 22.8, 'Sheet 2013'),
-  ('2013-12-27', 'Trimby', 32, 11.1, 0.00, 11.1, 'Sheet 2013'),
   ('2013-12-27', 'Walker,T', 27, 23.0, 0.00, 22.9, 'Sheet 2013'),
-  ('2013-12-27', 'Warrington', 24, 16.5, 0.00, 16.4, 'Sheet 2013'),
   ('2014-02-16', 'Brand', 37, 17.8, 0.00, 18.1, 'Sheet 2014'),
   ('2014-02-16', 'Greatley,J', 32, 18.3, 0.00, 18.3, 'Sheet 2014'),
   ('2014-02-16', 'Munro', 32, 9.3, 0.00, 9.3, 'Sheet 2014'),
