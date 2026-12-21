@@ -58,6 +58,17 @@ alter table events add column if not exists ntp jsonb not null default '{}';
 alter table scores add column if not exists pin jsonb;
 ```
 
+## Night-before email and WhatsApp
+
+On the organiser's event page, open "📣 Night-before email and WhatsApp". Pick the week's skins allowance (full shot allowance, a maximum of one shot a hole, or no shots for gross skins), and if you like add your own opening line and anything extra about the team game (such as "Declare in 9's"). The rest fills itself in: how many are playing and in what size groups, the team game and its rules, the skins line, the score link, a reminder to keep up the pace, and the start list.
+
+- **📋 Copy email** copies the message with the start list as the usual table of boxes (blue for the 1st tee, yellow for the 10th), ready to paste into a new email in Outlook or Gmail. "Copy subject" and "✉️ New email" help with the rest.
+- **💬 Send with start list picture** opens the phone's share menu with the start list picture and the message as its caption: pick WhatsApp and the group. On a computer it copies the message and downloads the picture to attach.
+
+The skins allowance also changes the skins draw: the app takes the shots that don't count that week back off each card (using the course's stroke index and the handicap played off), so the right player wins each hole. Individual scores and the team game always stay on full handicap. A hole scored 0 points stays 0, since the card can't show by how much it was missed.
+
+To switch this on, run `sendout.sql` once in Supabase > SQL Editor.
+
 ## Hiding results until the reveal
 
 On the organiser's event page, "🤫 Hide results from players" keeps that event's leaderboard secret. Players can still send and correct their scores, and the Results and Divisions tabs show "Results are under wraps" with a count of scores in, but nobody except the logged-in organiser can see any points. The hidden scores also stay out of Results by date, Player history and Course stats. Press "🎉 Reveal results" when you're ready and everyone can see them straight away. You can finalise while results are hidden; they stay hidden until you reveal them.
