@@ -116,4 +116,11 @@ a.tile .big { font-size:2rem; }
 .printsheet table.teams tr.grp td { border-top:2px solid #555; }
 .printsheet table.teams td { height:1.5em; }
 @media print { .printsheet table.teams td { height:auto; padding:2px 5px; } .printsheet table.lined tr { break-inside:avoid; } }
+textarea { font:inherit; padding:8px 10px; border:1px solid var(--line); border-radius:8px; background:#fff; width:100%; resize:vertical; }
+.sendout summary { cursor:pointer; }
+.sendout h3 { font-size:1rem; margin:1.1em 0 .4em; }
+.sendout-email { background:#fff; border:1px solid var(--line); border-radius:8px; padding:12px; overflow-x:auto; color:#000; }
+.sendout-wa { background:#e7f8e3; border-radius:8px; padding:10px 12px; white-space:pre-wrap; font-size:.95rem; }
+.sendout-email table { width:auto; border-radius:0; overflow:visible; background:none; }
+.sendout-email td { border-bottom:none; }
 .writeup-form input, .writeup-form textarea { display:block; width:100%; box-sizing:border-box; margin-top:4px; font:inherit; }

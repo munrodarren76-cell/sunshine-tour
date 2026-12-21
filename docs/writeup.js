@@ -25,11 +25,14 @@ export function shotsOn(h, si) {
 
 // "4-point birdie", worked out from the points, the hole's par and stroke index and the
 // player's handicap. "4-pointer" if the course card isn't there.
-export function holeScore(pts, { par, si, hcap } = {}) {
-  if (!par || !si || hcap == null || !pts) return `${pts}-pointer`;
+// `shown` is the points to quote, if not `pts` (e.g. one-shot skins points); null for just the score.
+export function holeScore(pts, { par, si, hcap, shown = pts } = {}) {
+  if (!par || !si || hcap == null || !pts) return `${shown ?? pts}-pointer`;
   const gross = par + 2 + shotsOn(whole(hcap), si) - pts;
-  if (gross === 1) return `${pts}-point hole in one`;
+  pts = shown;
+  if (gross === 1) return shown == null ? 'hole in one' : `${pts}-point hole in one`;
   const names = { '-3': 'albatross', '-2': 'eagle', '-1': 'birdie', 0: 'par', 1: 'bogey', 2: 'double bogey' };
+  if (shown == null) return names[gross - par] || `${gross} on a par ${par}`;
   return names[gross - par] ? `${pts}-point ${names[gross - par]}` : `${pts}-pointer`;
 }
 

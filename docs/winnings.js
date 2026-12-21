@@ -152,3 +152,37 @@ export function randomHole(order) {
   const r = new Uint32Array(1); crypto.getRandomValues(r);
   return left[r[0] % left.length];
 }
+
+// Skins shot allowance, chosen each week. Individual scores and the team game are always
+// on full handicap; only the skins draw changes.
+//   full  – full handicap, the points on the card
+//   one   – at most one shot a hole (stops two-shot holes deciding every skin)
+//   gross – no shots at all
+export const SKINS_ALLOWANCES = [
+  { id: 'full', name: 'Full shot allowance', line: 'Skins this week will be full shot allowance.' },
+  { id: 'one', name: 'Maximum of one shot a hole', line: 'Skins this week will be a maximum of one shot a hole.' },
+  { id: 'gross', name: 'No shots (gross skins)', line: 'No shot skins this week! Let\'s see the birdies rain in.' },
+];
+export const skinsAllowance = (id) => SKINS_ALLOWANCES.find((a) => a.id === id) || SKINS_ALLOWANCES[0];
+
+// Shots a player gets on a hole of this stroke index, off this handicap (rounded to whole shots).
+// A plus handicap gives a shot back on the easiest holes, shown as -1.
+export function shotsOnHole(handicap, si) {
+  const hc = Math.round(Number(handicap) || 0);
+  if (hc >= 0) return Math.floor(hc / 18) + (si <= hc % 18 ? 1 : 0);
+  return -(Math.floor(-hc / 18) + (si > 18 - (-hc % 18) ? 1 : 0)) || 0;
+}
+
+// A card's Stableford points for the skins, given the week's allowance. Cards hold points at full
+// handicap, so the shots that don't count this week are taken back off each hole (a plus handicap
+// gets back the shot it gave). A blob stays a blob, since the card can't show how far over it was.
+export function skinsHoles(holes, handicap, si, allowance) {
+  if (!si || allowance === 'full' || !allowance) return holes;
+  return holes.map((p, i) => {
+    const pts = Number(p) || 0;
+    if (!pts) return pts;
+    const shots = shotsOnHole(handicap, si[i]);
+    const back = allowance === 'gross' ? shots : Math.max(0, shots - 1);
+    return Math.max(0, pts - back);
+  });
+}

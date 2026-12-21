@@ -2,7 +2,7 @@ import { createClient } from 'https://cdn.jsdelivr.net/npm/@supabase/supabase-js
 import { SUPABASE_URL, SUPABASE_ANON_KEY } from './config.js';
 import { newHandicap, extraRule, formatHandicap } from './handicap.js';
 import { TEAM_GAMES, DEFAULT_GAME, teamGame, teamScore, ghostCard } from './teamgames.js';
-import { PAYSHEET, TEAM_PRIZE, paysheet, sharePrizes, playSkins, randomHole, holesLeft, canDraw, shuffledHoles } from './winnings.js';
+import { PAYSHEET, TEAM_PRIZE, paysheet, sharePrizes, playSkins, randomHole, holesLeft, canDraw, shuffledHoles, SKINS_ALLOWANCES, skinsAllowance, skinsHoles } from './winnings.js';
 import { buildWriteUp, holeScore } from './writeup.js';
 import { HONOURS, REPORTS, RYDER_STATS_SHEET, RYDER_CUP, SUMMER_TOURS, GALLERY, SPREADSHEETS, sheet, drive } from './archive.js';
 
@@ -83,6 +83,18 @@ function teamStandings(ev, bks, scores, cards = {}) {
   list.sort((a, b) => b.total - a.total || a.slot - b.slot);
   return { game, list };
 }
+// Cards for the skins draw under the event's shot allowance (events.skins_shots: full, one or gross).
+// hc(player_id) is the handicap played off. Needs the course's stroke index unless it's full shots.
+function skinsScores(ev, scores, hc, cards = {}) {
+  const allowance = ev.skins_shots || 'full';
+  const si = cards[ev.course]?.si;
+  if (allowance === 'full') return { scores, allowance };
+  if (!si) return { scores, allowance, missing: true };
+  return { scores: scores.map((s) => ({ ...s, holes: skinsHoles(s.holes, hc(s.player_id), si, allowance) })), allowance };
+}
+const skinsNote = (sk, course) => sk.allowance === 'full' ? null
+  : sk.missing ? h('p', { class: 'flag' }, `Skins are ${skinsAllowance(sk.allowance).name.toLowerCase()} this week, but ${course} has no stroke index in the courses table, so the draw is using full-handicap points.`)
+  : h('p', { class: 'muted' }, `Skins this week: ${skinsAllowance(sk.allowance).name.toLowerCase()}. The points shown are skins points.`);
 const gameSelect = (cur) => h('select', {}, TEAM_GAMES.map((g) => h('option', { value: g.id, selected: (cur || DEFAULT_GAME) === g.id }, g.name)));
 
 // The player using this phone, remembered between visits.
@@ -422,7 +434,7 @@ async function resultsView(ev, root) {
       h('button', { class: 'ghost small', onclick: () => wrap.classList.toggle('present') }, 'Big screen')),
     h('table', {}, h('thead', {}, h('tr', {}, h('th', { class: 'num' }, '#'), h('th', {}, 'Player'), h('th', {}, 'Grp'), h('th', { class: 'num' }, 'Pts'),
       final ? h('th', { class: 'num' }, 'Handicap') : null, paid ? h('th', { class: 'num' }, 'Winnings') : null)), h('tbody', {}, rows)),
-    skinsDraw(ev, scores, P),
+    skinsDraw(ev, scores, P, R, cards),
     missing && scores.length ? [h('h2', {}, `Team game: ${game.name}`), h('p', { class: 'flag' }, `Team scores need the ${missing} for each hole at ${ev.course}. The organiser can add it in the courses table.`)] : null,
     groupRows.length ? [h('h2', {}, `Team game: ${game.name}`), h('p', { class: 'muted', style: 'margin-top:0' }, game.rules, teams.some((t) => t.ghost) ? ' A 3-ball gets an imaginary 4th player whose score on each hole is the middle of the 3 scores.' : ''),
       h('table', {}, h('thead', {}, h('tr', {}, h('th', { class: 'num' }, '#'), h('th', {}, 'Group'), h('th', { class: 'num' }, 'Cards'), h('th', { class: 'num' }, 'Team score'))), h('tbody', {}, groupRows)),
@@ -438,15 +450,17 @@ function winningsDetail(r) {
   return h('div', { class: 'muted', style: 'font-size:.8rem;white-space:nowrap' }, bits.join(' · '));
 }
 // The skins draw so far, for players to follow along.
-function skinsDraw(ev, scores, P) {
+function skinsDraw(ev, scores, P, R = {}, cards = {}) {
   const w = ev.winnings;
   if (!w?.order?.length) return null;
-  const { draws, carry } = playSkins(w.order, scores, w.players ?? scores.length, w.manual || {});
+  const sk = skinsScores(ev, scores, (id) => Number(R[id]?.prev_hcap ?? P[id]?.handicap ?? 0), cards);
+  const { draws, carry } = playSkins(w.order, sk.scores, w.players ?? scores.length, w.manual || {});
   const name = (pid) => P[pid]?.name || '?';
   return [h('h2', {}, `🎲 Skins (${draws.length > 18 ? `18 holes + ${draws.length - 18} extra` : `${draws.length} of 18 holes`} drawn)`),
     h('table', {}, h('thead', {}, h('tr', {}, h('th', { class: 'num' }, 'Draw'), h('th', { class: 'num' }, 'Hole'), h('th', { class: 'num' }, 'Pot'), h('th', {}, 'Won by'))),
       h('tbody', {}, draws.map((d, i) => h('tr', {}, h('td', { class: 'num' }, i + 1), h('td', { class: 'num' }, d.hole), h('td', { class: 'num' }, `£${d.pot}`),
         h('td', {}, d.winner ? [h('strong', {}, name(d.winner)), d.manual ? '' : h('span', { class: 'muted' }, ` (${d.best} pts)`)] : h('span', { class: 'muted' }, 'Rolls on')))).reverse())),
+    skinsNote(sk, ev.course),
     draws.length >= 18 && carry ? h('p', { class: 'muted' }, `£${carry} still to be won: more holes are being drawn.`) : null];
 }
 
@@ -1134,14 +1148,18 @@ async function adminEvent(id) {
   const signupLink = `${location.origin}${location.pathname}#/e/${id}`;
   // Start list as a picture in the society's usual layout: boxes of players with
   // handicaps and a coloured tee-time cell (blue 1st tee, yellow 10th tee).
-  function startListImage() {
-    const roundH = (x) => { const v = Math.round(Math.abs(Number(x))) * Math.sign(Number(x)); return v === 0 ? 0 : v; };
+  const roundH = (x) => { const v = Math.round(Math.abs(Number(x))) * Math.sign(Number(x)); return v === 0 ? 0 : v; };
+  // Groups with players in, in tee-time order, players by name.
+  function startGroups() {
     const groups = [];
     for (let s = 0; s < totalSlots(ev); s++) {
       const names = bks.filter((b) => b.slot === s).map((b) => P[b.player_id]).filter(Boolean).sort((a, b) => a.name.localeCompare(b.name));
       if (names.length) groups.push({ s, time: teeTime(ev, s), tenth: isTenth(ev, s), players: names });
     }
-    groups.sort((a, b) => a.time.localeCompare(b.time) || a.tenth - b.tenth);
+    return groups.sort((a, b) => a.time.localeCompare(b.time) || a.tenth - b.tenth);
+  }
+  function startListImage() {
+    const groups = startGroups();
     const unplaced = bks.filter((b) => b.slot == null).map((b) => P[b.player_id]?.name).filter(Boolean);
     const cols = 3, rows = Math.max(1, Math.ceil(groups.length / cols));
     const maxP = Math.max(3, ...groups.map((g) => g.players.length));
@@ -1196,6 +1214,144 @@ async function adminEvent(id) {
     } catch (e) { fail(e); }
   }
   const shareSignup = () => sendText(`Sunshine 🌞 Tour sign-up for ${ev.title ? ev.title + ', ' : ''}${fmtDate(ev.event_date)} at ${ev.course}. Team game: ${teamGame(ev.team_game).name}. Pick your tee time here:\n${signupLink}`, 'Sign-up link');
+
+  // --- the night-before send-out: an email with the start list as a table, and a WhatsApp
+  // message to go with the start list picture. Built from the team game, the week's skins
+  // allowance and a couple of lines the organiser can add. Saved on the event as they go.
+  const so = { intro: '', game_note: '', pace: true, ...(ev.sendout || {}) };
+  const scoreUrl = `${location.origin}${location.pathname}#/e/${id}/score`;
+  const needsSendoutSql = (e) => /skins_shots|sendout/.test(e?.message || '') ? new Error('Run sendout.sql once in Supabase > SQL Editor first (see the README).') : e;
+  async function saveEvent(patch) {
+    try { await q(db.from('events').update(patch).eq('id', id)); Object.assign(ev, patch); return true; } catch (e) { fail(needsSendoutSql(e)); return false; }
+  }
+  const BALLS = { 2: 'twoball', 3: 'threeball', 4: 'fourball', 5: 'fiveball' };
+  function fieldLine() {
+    const groups = startGroups();
+    const n = groups.reduce((k, g) => k + g.players.length, 0);
+    const sizes = {};
+    for (const g of groups) sizes[g.players.length] = (sizes[g.players.length] || 0) + 1;
+    const keys = Object.keys(sizes).map(Number).sort((a, b) => b - a);
+    const ball = (k) => BALLS[k] || `${k}-ball`;
+    const how = keys.length === 1 ? `${ball(keys[0])}s` : keys.map((k) => `${sizes[k]} ${ball(k)}${sizes[k] > 1 ? 's' : ''}`).join(' and ');
+    return n ? `This week sees a field of ${n} go out in ${how}.` : '';
+  }
+  // Each paragraph is a list of pieces: plain text, { b } for bold, { link } for a link.
+  function sendoutParas() {
+    const g = teamGame(ev.team_game);
+    const rules = g.rules.replace(/,? and the hole totals are added together\./, '.').replace(/\s*The hole totals are added together\./, '');
+    const allowance = skinsAllowance(ev.skins_shots);
+    return [
+      [so.intro.trim() || fieldLine()],
+      ['Team game: ', { b: g.name }, `. ${rules}${so.game_note.trim() ? ' ' + so.game_note.trim() : ''}`],
+      [{ b: allowance.line }, allowance.id === 'full' ? '' : ' Individual scores and the team game are on full handicap as usual.'],
+      ['Please enter scores here: ', { link: scoreUrl }],
+      so.pace ? ['Please do get going as soon as possible and play at a decent pace!'] : null,
+      ['Teams, Handicaps and approximate times as follows:'],
+    ].filter((p) => p && p.some((x) => typeof x === 'string' ? x.trim() : x));
+  }
+  const esc = (t) => String(t).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
+  const FONT = 'font-family:Calibri,Arial,sans-serif;font-size:11pt;';
+  const paraHtml = (p) => `<p style="${FONT}margin:0 0 12px">${p.map((x) => typeof x === 'string' ? esc(x).replace(/\n/g, '<br>') : x.b ? `<b>${esc(x.b)}</b>` : `<a href="${esc(x.link)}">${esc(x.link)}</a>`).join('')}</p>`;
+  const paraText = (p) => p.map((x) => typeof x === 'string' ? x : x.b ? `*${x.b}*` : x.link).join('');
+  // The start list in the usual boxes, as an email-friendly table: 3 columns, filled top to bottom.
+  function startTableHtml() {
+    const groups = startGroups();
+    if (!groups.length) return '';
+    const cols = Math.min(3, groups.length), rows = Math.ceil(groups.length / cols);
+    const maxP = Math.max(3, ...groups.map((g) => g.players.length));
+    const td = `border:1px solid #000;padding:1px 5px;${FONT}`;
+    const box = (gr) => {
+      const head = `<tr><td style="${td}width:90px">Player</td><td style="${td}">H'Cap</td><td style="${td}white-space:nowrap">Tee Time</td></tr>`;
+      const body = Array.from({ length: maxP }, (_, k) => {
+        const p = gr.players[k];
+        const tee = k === 0 ? `<td rowspan="${maxP}" style="${td}text-align:center;vertical-align:middle;background:${gr.tenth ? '#ffd966' : '#d9e1f2'}">${gr.time.replace(':', '')}<br>${gr.tenth ? '10th' : '1st'} Tee</td>` : '';
+        return `<tr><td style="${td}white-space:nowrap">${p ? esc(p.name) : '&nbsp;'}</td><td style="${td}text-align:right">${p ? roundH(p.handicap) : ''}</td>${tee}</tr>`;
+      }).join('');
+      return `<table cellspacing="0" cellpadding="0" style="border-collapse:collapse">${head}${body}</table>`;
+    };
+    const trs = Array.from({ length: rows }, (_, r) => `<tr>${Array.from({ length: cols }, (_, c) => {
+      const gr = groups[c * rows + r];
+      return `<td style="padding:0 16px 16px 0;vertical-align:top">${gr ? box(gr) : ''}</td>`;
+    }).join('')}</tr>`).join('');
+    const n = groups.reduce((k, g) => k + g.players.length, 0);
+    return `<table cellspacing="0" cellpadding="0" style="border-collapse:collapse">${trs}</table><p style="${FONT}margin:0">Total: ${n}</p>`;
+  }
+  const emailSubject = () => `Sunshine Tour ${fmtDate(ev.event_date)}${ev.title ? ` – ${ev.title}` : ''}: teams and tee times`;
+  const emailHtml = () => `<div>${sendoutParas().map(paraHtml).join('')}${startTableHtml()}</div>`;
+  const emailText = () => [...sendoutParas().map((p) => paraText(p).replace(/\*/g, '')), '', startList()].join('\n\n');
+  const whatsAppText = () => sendoutParas().map(paraText).join('\n\n');
+  const unplacedNames = () => bks.filter((b) => b.slot == null).map((b) => P[b.player_id]?.name).filter(Boolean);
+
+  const preview = h('div', { class: 'sendout-email' });
+  const waPreview = h('div', { class: 'sendout-wa' });
+  const subjectBox = h('div', { class: 'muted', style: 'font-size:.9rem;margin-bottom:6px' });
+  const warnBox = h('div');
+  function renderSendout() {
+    preview.innerHTML = emailHtml();
+    waPreview.textContent = whatsAppText();
+    subjectBox.textContent = `Subject: ${emailSubject()}`;
+    const left = unplacedNames();
+    fill(warnBox, left.length ? h('p', { class: 'flag' }, `Still to place in a tee time: ${left.join(', ')}. They won't be in the start list until you place them.`) : null);
+  }
+  async function copyEmail() {
+    const html = emailHtml(), text = emailText();
+    try {
+      await navigator.clipboard.write([new ClipboardItem({ 'text/html': new Blob([html], { type: 'text/html' }), 'text/plain': new Blob([text], { type: 'text/plain' }) })]);
+    } catch {
+      // Older browsers: copy the preview itself, which keeps the table.
+      const r = document.createRange(); r.selectNodeContents(preview);
+      const sel = getSelection(); sel.removeAllRanges(); sel.addRange(r); document.execCommand('copy'); sel.removeAllRanges();
+    }
+    toast('Email copied – paste it into a new email');
+  }
+  async function copyText(text, what) {
+    try { await navigator.clipboard.writeText(text); toast(`${what} copied`); } catch { fail(new Error('Couldn\'t copy. Select the text and copy it instead.')); }
+  }
+  async function sendWhatsApp() {
+    try {
+      const text = whatsAppText();
+      const blob = await startListImage();
+      const file = new File([blob], `start-list-${ev.event_date}.png`, { type: 'image/png' });
+      if (navigator.canShare && navigator.canShare({ files: [file], text })) {
+        try { await navigator.share({ files: [file], text }); return; } catch (e) { if (e.name === 'AbortError') return; }
+      }
+      const a = h('a', { href: URL.createObjectURL(blob), download: file.name }); document.body.append(a); a.click(); a.remove();
+      try { await navigator.clipboard.writeText(text); } catch {}
+      toast('Message copied and start list picture downloaded – paste the message into WhatsApp and attach the picture');
+    } catch (e) { fail(e); }
+  }
+  const skinsSel = h('select', {}, SKINS_ALLOWANCES.map((a) => h('option', { value: a.id, selected: (ev.skins_shots || 'full') === a.id }, a.name)));
+  skinsSel.addEventListener('change', async () => {
+    const was = ev.skins_shots || 'full';
+    if (await saveEvent({ skins_shots: skinsSel.value })) { toast(`Skins: ${skinsAllowance(skinsSel.value).name}`); renderSendout(); } else skinsSel.value = was;
+  });
+  const introBox = h('textarea', { rows: 2, placeholder: fieldLine() || 'Your opening line' });
+  introBox.value = so.intro;
+  const noteBox = h('input', { placeholder: 'e.g. Declare in 9\'s', style: 'width:100%', value: so.game_note });
+  const paceBox = h('input', { type: 'checkbox', checked: so.pace });
+  const keepSendout = async () => { await saveEvent({ sendout: { ...so } }); };
+  introBox.addEventListener('input', () => { so.intro = introBox.value; renderSendout(); });
+  noteBox.addEventListener('input', () => { so.game_note = noteBox.value; renderSendout(); });
+  introBox.addEventListener('change', keepSendout); noteBox.addEventListener('change', keepSendout);
+  paceBox.addEventListener('change', () => { so.pace = paceBox.checked; renderSendout(); keepSendout(); });
+  renderSendout();
+  const sendoutSection = h('details', { class: 'card sendout' },
+    h('summary', {}, h('strong', {}, '📣 Night-before email and WhatsApp')),
+    h('p', { class: 'muted', style: 'margin-top:8px' }, 'Pick the skins allowance and add anything you want to say. The team game, score link and start list fill themselves in.'),
+    h('label', {}, 'Skins this week (individual scores and the team game are always full handicap)'), skinsSel,
+    h('label', {}, 'Opening line (leave blank to use the one shown)'), introBox,
+    h('label', {}, `Anything to add about ${teamGame(ev.team_game).name}`), noteBox,
+    h('label', { style: 'display:flex;gap:8px;align-items:center;color:var(--ink)' }, paceBox, 'Ask everyone to get going promptly and play at a decent pace'),
+    warnBox,
+    h('h3', {}, 'Email'), subjectBox, preview,
+    h('div', { class: 'row', style: 'margin-top:10px' }, h('button', { onclick: copyEmail }, '📋 Copy email'),
+      h('button', { class: 'ghost', onclick: () => copyText(emailSubject(), 'Subject') }, 'Copy subject'),
+      h('a', { class: 'btn ghost', href: `mailto:?subject=${encodeURIComponent(emailSubject())}` }, '✉️ New email')),
+    h('p', { class: 'muted', style: 'font-size:.9rem' }, 'Copy the email, then paste it into a new email in Outlook or Gmail: the start list comes through as the usual table.'),
+    h('h3', {}, 'WhatsApp'), waPreview,
+    h('div', { class: 'row', style: 'margin-top:10px' }, h('button', { onclick: sendWhatsApp }, '💬 Send with start list picture'),
+      h('button', { class: 'ghost', onclick: () => copyText(whatsAppText(), 'WhatsApp message') }, 'Copy message only')),
+    h('p', { class: 'muted', style: 'font-size:.9rem' }, 'On a phone, pick WhatsApp and the group: the picture goes with the message as its caption. On a computer the message is copied and the picture downloaded for you to attach.'));
 
   // --- bookings: move, add, remove
   const slotOptions = (cur) => [h('option', { value: '', selected: cur == null }, 'Any time'),
@@ -1342,6 +1498,7 @@ async function adminEvent(id) {
     h('div', { class: 'row', style: 'margin:10px 0' }, statusSel, h('button', { onclick: shareSignup }, 'Share sign-up link'), h('button', { class: 'ghost', onclick: share }, 'Share start list'),
       h('a', { class: 'btn ghost', href: `#/e/${id}` }, 'Players\' view'), h('a', { class: 'btn ghost', href: `#/admin/w/${id}` }, '💷 Winnings and skins'), h('a', { class: 'btn ghost', href: `#/admin/r/${id}` }, '📝 Write-up')),
     h('div', { class: 'row' }, h('span', {}, 'Team game:'), gameSel),
+    sendoutSection,
     hideSection,
     teeTimesSection,
     h('h2', {}, `Bookings (${bks.length})`),
@@ -1393,6 +1550,8 @@ async function winningsPage(id, print = false) {
   const [first, second] = standings.list;
   const leader = first && (!second || second.total < first.total) ? first.slot : null;
   const savedWin = results.find((r) => r.team_win);
+  const R = Object.fromEntries(results.map((r) => [r.player_id, r]));
+  const skinCards = skinsScores(ev, scores, (pid) => Number(R[pid]?.prev_hcap ?? P[pid]?.handicap ?? 0), cards);
   st.team = saved.team ?? (savedWin ? slotOf[savedWin.player_id] : leader) ?? null;
   // The pre-drawn order of the 18 skins holes. Kept in its own table that only the organiser can
   // read, so players can't see which holes count, and drawing it doesn't lock their cards.
@@ -1417,7 +1576,7 @@ async function winningsPage(id, print = false) {
     return { sheet, amounts, teamEach };
   }
   function calc() {
-    const skins = playSkins(st.order, scores, st.players, st.manual);
+    const skins = playSkins(st.order, skinCards.scores, st.players, st.manual);
     const { amounts, teamEach } = pay();
     const prizes = sharePrizes(scores, amounts);
     const rows = [...scores].sort((a, b) => b.total - a.total || name(a.player_id).localeCompare(name(b.player_id))).map((s) => {
@@ -1487,6 +1646,7 @@ async function winningsPage(id, print = false) {
         !st.order.length ? h('button', { class: 'ghost small', style: 'margin-top:8px', onclick: () => { if (confirm('Throw away this order and draw 18 new holes?')) savePlan(shuffledHoles()); } }, 'Draw a new order') : null);
     fill(skinsBox,
       h('p', { class: 'muted', style: 'margin-top:0' }, potText(skins.values)),
+      skinsNote(skinCards, ev.course),
       planBox,
       headline,
       !done ? h('div', { class: 'row' },
@@ -1702,11 +1862,15 @@ async function writeUpPage(id) {
   // Skins, with each winning score turned into birdie, par and so on from the course card.
   const course = cards[ev.course] || {};
   const S = Object.fromEntries(scores.map((x) => [x.player_id, x]));
-  const skins = w.order?.length ? playSkins(w.order, scores, w.players ?? scores.length, w.manual || {}) : { draws: [], carry: 0 };
+  // The draw uses the week's skins shot allowance, as on the winnings page.
+  const hcOf = (pid) => Number(R[pid]?.prev_hcap ?? P[pid]?.handicap ?? 0);
+  const sk = skinsScores(ev, scores, hcOf, cards);
+  const SK = Object.fromEntries(sk.scores.map((x) => [x.player_id, x]));
+  const skins = w.order?.length ? playSkins(w.order, sk.scores, w.players ?? scores.length, w.manual || {}) : { draws: [], carry: 0 };
   const scoreFor = (pid, hole) => {
     const pts = Number(S[pid]?.holes?.[hole - 1]);
     if (!pts) return null;
-    return holeScore(pts, { par: Number(course.par?.[hole - 1]), si: Number(course.si?.[hole - 1]), hcap: R[pid]?.prev_hcap ?? P[pid]?.handicap });
+    return holeScore(pts, { par: Number(course.par?.[hole - 1]), si: Number(course.si?.[hole - 1]), hcap: hcOf(pid), shown: sk.allowance === 'gross' && !sk.missing ? null : Number(SK[pid]?.holes?.[hole - 1]) || pts });
   };
 
   // Divisions days: each half of the field gets its own places, booby and nearest the pins.
@@ -1737,7 +1901,7 @@ async function writeUpPage(id) {
     field_('headline', 'Headline', 'e.g. Another Glorious Autumn Evening', 0),
     field_('intro', 'Intro: weather, funny moments, this week\'s theme', 'Another glorious autumn evening greeted the Sunshine Tour…', 5),
     field_('teamNotes', 'Team game colour (optional)', 'e.g. who led after 6 holes, lost pink balls…', 3),
-    field_('skinsTitle', 'Skins heading', 'Skins', 0, 'Skins'),
+    field_('skinsTitle', 'Skins heading', 'Skins', 0, { one: 'One-Shot Skins', gross: 'No-Shot Skins' }[sk.allowance] || 'Skins'),
     field_('otherPrizes', 'Other prizes (optional)', 'e.g. Nearest the pin: Mike W on the 3rd, Johnny A on the 11th…', 3),
     field_('outro', 'Looking ahead (optional)', 'e.g. The Road to Wareham is hotting up!…', 3),
     field_('link', 'Website link', site, 0, site),
