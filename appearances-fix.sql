@@ -5,6 +5,7 @@
 --    so their rounds were split from Walker,T and White,R.
 -- 2. The 27 December 2019 round (2020 season) wasn't counted in the All Time Appearances sheet.
 --    Munro's was fixed in munro-fix.sql; this adds it for the other 18 Tourists who played.
+-- 3. Greatley,J played 21 times in 2016, not 13.
 
 update history_rounds set player = 'Walker,T' where player = 'Walker';
 update history_rounds set player = 'White,R'  where player = 'White';
@@ -29,3 +30,5 @@ update season_appearances a set apps = v.apps from (values
   ('Trimby', 29),
   ('Walker,T', 24)
 ) as v(player, apps) where a.player = v.player and a.season = 2020;
+
+update season_appearances set apps = 21 where player = 'Greatley,J' and season = 2016;

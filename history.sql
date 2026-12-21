@@ -238,7 +238,7 @@ insert into season_appearances (player, season, apps) values
   ('Greatley,J', 2019, 16),
   ('Greatley,J', 2018, 13),
   ('Greatley,J', 2017, 18),
-  ('Greatley,J', 2016, 13),
+  ('Greatley,J', 2016, 21),
   ('Greatley,J', 2015, 14),
   ('Greatley,J', 2014, 16),
   ('Greatley,J', 2013, 8),
