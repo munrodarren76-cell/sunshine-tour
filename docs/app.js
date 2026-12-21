@@ -751,15 +751,13 @@ function pointsChart(rounds) {
 // Player history: every round a player has played, with filters like the Charts sheet.
 async function statsPage(name) {
   loading('Player history');
-  const [rounds, plist, apps, early] = await Promise.all([allRounds(), players(), seasonAppearances().catch(() => ({})),
-    q(db.from('early_earnings').select('*').range(0, 4999)).catch(() => [])]);
-  early.forEach((e) => { e.earnings = Number(e.earnings || 0); });
+  const [rounds, plist, apps] = await Promise.all([allRounds(), players(), seasonAppearances().catch(() => ({}))]);
   const known = new Set(plist.map((p) => p.name));
-  const everyone = [...new Set([...plist.map((p) => p.name), ...rounds.map((r) => r.player), ...early.map((e) => e.player)])].sort((a, b) => a.localeCompare(b))
+  const everyone = [...new Set([...plist.map((p) => p.name), ...rounds.map((r) => r.player)])].sort((a, b) => a.localeCompare(b))
     .map((n) => ({ name: n, active: true, current: plist.find((p) => p.name === n) }));
   const courseSel = courseSelect(rounds, { initial: '' });
   const orderSel = h('select', {}, h('option', { value: 'recent' }, 'Most recent first'), h('option', { value: 'best' }, 'Best first'));
-  const period = periodPicker([...rounds, ...early.map((e) => ({ round_date: `${e.season}-06-01` }))], () => current && view(current), { initial: 'all' });
+  const period = periodPicker(rounds, () => current && view(current), { initial: 'all' });
   const root = h('div'); let current = null, showAll = false;
   const meName = me.id && plist.find((p) => p.id === me.id)?.name;
   function view(p) {
@@ -780,14 +778,7 @@ async function statsPage(name) {
     const last = holeRounds[holeRounds.length - 1];
     const holes = Array.from({ length: 18 }, (_, i) => ({ hole: i + 1, avg: avgOf(holeRounds.map((r) => r.holes[i])), last: last?.holes[i] })).sort((a, b) => b.avg - a.avg);
     const best = sel.reduce((b, r) => (!b || r.total > b.total ? r : b), null);
-    // Money from seasons whose rounds aren't in the app (2016 to 2018 and the 27 Dec 2018 round): counted when
-    // the whole season is in the chosen period. It has no course, so it is left out when a course is picked.
-    const earlyMine = courseSel.value ? [] : early.filter((e) => e.player === p.name && e.earnings
-      && seasonRange(e.season)[0] >= from && seasonRange(e.season)[1] <= to).sort((a, b) => a.season - b.season);
-    const earlyTotal = earlyMine.reduce((n, e) => n + e.earnings, 0);
-    const earnings = sel.reduce((n, r) => n + r.earnings, 0) + earlyTotal;
-    const earlyNote = earlyTotal ? h('p', { class: 'muted', style: 'margin:4px 0' }, `Earnings include ${money(earlyTotal)} from rounds not listed here, taken from the old spreadsheets: `
-      + earlyMine.map((e) => `${e.season === 2019 ? '27 Dec 2018' : seasonLabel(e.season)} ${money(e.earnings)}`).join(', ') + '.') : null;
+    const earnings = sel.reduce((n, r) => n + r.earnings, 0);
     const tile = (label, value) => h('div', { class: 'card', style: 'flex:1;min-width:120px;margin:0' }, h('div', { class: 'muted', style: 'font-size:.85rem' }, label), h('div', { style: 'font-size:1.4rem;font-weight:700' }, value));
     fill(root,
       h('div', { class: 'row spread' }, h('h2', { style: 'margin:0' }, p.name), h('button', { class: 'ghost small', onclick: pick }, 'Someone else')),
@@ -799,7 +790,6 @@ async function statsPage(name) {
         tile('Rounds recorded', sel.length), tile('Average points', sel.length ? avgOf(sel.map((r) => r.total)).toFixed(1) : '–'),
         tile('Best round', best ? `${best.total} (${shortDate(best.round_date)})` : '–'), tile('Earnings', money(earnings)),
         tile('Handicap now', p.current ? formatHandicap(p.current.handicap) : mine.length && mine[mine.length - 1].new_hcap != null ? formatHandicap(mine[mine.length - 1].new_hcap) : '–')),
-      earlyNote,
       sel.length ? [
         pointsChart(sel),
         holeRounds.length ? [
