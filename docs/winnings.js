@@ -71,13 +71,29 @@ export function paysheet(players, teamSize) {
   return { team, prizes, size };
 }
 
-const pennies = (n) => Math.round(n * 100) / 100;
 const ordinal = (n) => n + (n % 100 >= 11 && n % 100 <= 13 ? 'th' : ['th', 'st', 'nd', 'rd'][n % 10] || 'th');
+
+// Share money between players to the penny, so the shares always add up to exactly the pot.
+// Everyone gets the same whole pennies; any pennies left over go one each to the lowest
+// handicaps, so the highest handicaps round down. £2 between three: 67p, 67p and 66p.
+// hc(player_id) is the handicap played off. Returns { player_id: amount in pounds }.
+export function splitMoney(total, ids, hc = () => 0) {
+  const out = {};
+  if (!ids.length) return out;
+  const p = Math.round((Number(total) || 0) * 100);
+  const each = Math.floor(p / ids.length);
+  let left = p - each * ids.length;
+  const byHc = [...ids].sort((a, b) => (Number(hc(a)) || 0) - (Number(hc(b)) || 0) || a - b);
+  for (const id of byHc) { out[id] = (each + (left > 0 ? 1 : 0)) / 100; left--; }
+  return out;
+}
 
 // Individual prizes by Stableford total. No countback: tied players share the money for
 // the places they cover, so two on the top score split 1st and 2nd and the next player is 3rd.
-// scores: [{ player_id, total }]; amounts: [1st, 2nd, ...]. Returns { player_id: { pos, amount } }.
-export function sharePrizes(scores, amounts) {
+// A share that doesn't divide to the penny is settled by splitMoney (highest handicaps round down).
+// scores: [{ player_id, total }]; amounts: [1st, 2nd, ...]; hc(player_id) the handicap played off.
+// Returns { player_id: { pos, amount } }.
+export function sharePrizes(scores, amounts, hc = () => 0) {
   const sorted = [...scores].sort((a, b) => b.total - a.total);
   const out = {};
   for (let i = 0; i < sorted.length;) {
@@ -85,7 +101,8 @@ export function sharePrizes(scores, amounts) {
     while (j < sorted.length && sorted[j].total === sorted[i].total) j++;
     const pool = amounts.slice(i, j).reduce((n, x) => n + (Number(x) || 0), 0);
     const tied = j - i > 1;
-    for (let k = i; k < j; k++) out[sorted[k].player_id] = { pos: (tied ? '=' : '') + ordinal(i + 1), amount: pennies(pool / (j - i)) };
+    const split = splitMoney(pool, sorted.slice(i, j).map((x) => x.player_id), hc);
+    for (let k = i; k < j; k++) out[sorted[k].player_id] = { pos: (tied ? '=' : '') + ordinal(i + 1), amount: split[sorted[k].player_id] };
     i = j;
   }
   return out;
