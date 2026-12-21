@@ -3,6 +3,7 @@ import { SUPABASE_URL, SUPABASE_ANON_KEY } from './config.js';
 import { newHandicap, extraRule, formatHandicap } from './handicap.js';
 import { TEAM_GAMES, DEFAULT_GAME, teamGame, teamScore, ghostCard } from './teamgames.js';
 import { PAYSHEET, TEAM_PRIZE, paysheet, sharePrizes, playSkins, randomHole, holesLeft, canDraw, shuffledHoles, SKINS_ALLOWANCES, skinsAllowance, skinsHoles } from './winnings.js';
+import { buildWriteUp, holeScore } from './writeup.js';
 import { HONOURS, REPORTS, RYDER_STATS_SHEET, RYDER_CUP, SUMMER_TOURS, GALLERY, SPREADSHEETS, sheet, drive } from './archive.js';
 
 const db = createClient(SUPABASE_URL, SUPABASE_ANON_KEY);
@@ -1000,6 +1001,7 @@ async function adminPage(sub, id, extra) {
   if (sub === 'e' && id) return adminEvent(Number(id));
   if (sub === 'players') return adminPlayers();
   if (sub === 'w' && id) return winningsPage(Number(id), extra === 'print');
+  if (sub === 'r' && id) return writeUpPage(Number(id));
   const evs = await q(db.from('events').select('*').order('event_date', { ascending: false }).limit(40));
   const f = {
     date: h('input', { type: 'date', value: today() }), course: h('input', { value: 'WWGC' }), title: h('input', { placeholder: 'e.g. Christmas Meet' }),
@@ -1494,7 +1496,7 @@ async function adminEvent(id) {
     h('a', { href: '#/admin' }, '← All events'),
     h('h1', {}, ev.title || ev.course), h('div', { class: 'muted' }, `${fmtDate(ev.event_date)} · ${ev.course} · 1st tee from ${ev.first_tee}${ev.groups_10 ? `, 10th tee from ${ev.first_tee_10 || ev.first_tee}` : ''}, every ${ev.interval_min} min`),
     h('div', { class: 'row', style: 'margin:10px 0' }, statusSel, h('button', { onclick: shareSignup }, 'Share sign-up link'), h('button', { class: 'ghost', onclick: share }, 'Share start list'),
-      h('a', { class: 'btn ghost', href: `#/e/${id}` }, 'Players\' view'), h('a', { class: 'btn ghost', href: `#/admin/w/${id}` }, '💷 Winnings and skins')),
+      h('a', { class: 'btn ghost', href: `#/e/${id}` }, 'Players\' view'), h('a', { class: 'btn ghost', href: `#/admin/w/${id}` }, '💷 Winnings and skins'), h('a', { class: 'btn ghost', href: `#/admin/r/${id}` }, '📝 Write-up')),
     h('div', { class: 'row' }, h('span', {}, 'Team game:'), gameSel),
     sendoutSection,
     hideSection,
@@ -1795,7 +1797,7 @@ async function winningsPage(id, print = false) {
   if (print) return printSheet();
 
   const wrap = h('div', {},
-    h('div', { class: 'row spread' }, h('a', { href: `#/admin/e/${id}` }, '← Back to the event'), h('a', { class: 'btn ghost small', href: `#/admin/w/${id}/print` }, '🖨 Printable sheet')),
+    h('div', { class: 'row spread' }, h('a', { href: `#/admin/e/${id}` }, '← Back to the event'), h('div', { class: 'row' }, h('a', { class: 'btn ghost small', href: `#/admin/r/${id}` }, '📝 Write-up'), h('a', { class: 'btn ghost small', href: `#/admin/w/${id}/print` }, '🖨 Printable sheet'))),
     h('div', { class: 'row spread' }, h('h1', {}, `Winnings · ${ev.title || ev.course}`), h('button', { class: 'ghost small', onclick: () => wrap.classList.toggle('present') }, 'Big screen')),
     h('div', { class: 'muted' }, `${fmtDate(ev.event_date)} · ${scores.length} scores in`),
     resultsHidden(ev) ? hiddenBanner() : null,
@@ -1827,6 +1829,122 @@ async function adminPlayers() {
       inp.addEventListener('change', save); act.addEventListener('change', save);
       return h('tr', {}, h('td', {}, p.name), h('td', {}, inp), h('td', {}, h('label', { style: 'margin:0' }, act, ' active')));
     }))));
+}
+
+// ---------- post-event write-up ----------
+// Drafts the weekly report from the results in the usual order: intro, team game, individual,
+// skins, handicap changes. The organiser types the chatty bits (kept on this device per event),
+// then copies the text into WhatsApp or an email and adds the colour.
+async function writeUpPage(id) {
+  const [ev] = await q(db.from('events').select('*').eq('id', id));
+  if (!ev) return show(h('p', {}, 'Event not found.'));
+  const [plist, bks, scores, results, cards] = await Promise.all([
+    players(true), q(db.from('bookings').select('*').eq('event_id', id)), q(db.from('scores').select('*').eq('event_id', id)),
+    q(db.from('results').select('*').eq('event_id', id)), courseCards().catch(() => ({})),
+  ]);
+  const P = byId(plist); const R = Object.fromEntries(results.map((r) => [r.player_id, r]));
+  const name = (pid) => P[pid]?.name || '?';
+  const slotOf = Object.fromEntries(bks.map((b) => [b.player_id, b.slot]));
+  const w = ev.winnings || {};
+  const field = scores.length || bks.length;
+
+  // Team game: the saved winner, else whoever is top.
+  const standings = teamStandings(ev, bks, scores, cards);
+  const savedWin = results.find((r) => r.team_win);
+  const winSlot = w.team ?? (savedWin ? slotOf[savedWin.player_id] : null);
+  const teams = standings.list.map((t) => ({ names: t.scores.map((x) => name(x.player_id)), total: t.total, won: winSlot != null && t.slot === winSlot }));
+
+  // Individual places paid, from the paysheet (or the organiser's own prize amounts).
+  const teamSize = winSlot == null ? null : scores.filter((x) => slotOf[x.player_id] === winSlot).length;
+  const sheetRow = paysheet(w.players ?? Math.max(scores.length, bks.length), teamSize);
+  const places = (w.custom ? (w.prizes || []).filter((x) => Number(x)).length : sheetRow?.prizes.length) || 4;
+
+  // Skins, with each winning score turned into birdie, par and so on from the course card.
+  const course = cards[ev.course] || {};
+  const S = Object.fromEntries(scores.map((x) => [x.player_id, x]));
+  // The draw uses the week's skins shot allowance, as on the winnings page.
+  const hcOf = (pid) => Number(R[pid]?.prev_hcap ?? P[pid]?.handicap ?? 0);
+  const sk = skinsScores(ev, scores, hcOf, cards);
+  const SK = Object.fromEntries(sk.scores.map((x) => [x.player_id, x]));
+  const skins = w.order?.length ? playSkins(w.order, sk.scores, w.players ?? scores.length, w.manual || {}) : { draws: [], carry: 0 };
+  const scoreFor = (pid, hole) => {
+    const pts = Number(S[pid]?.holes?.[hole - 1]);
+    if (!pts) return null;
+    return holeScore(pts, { par: Number(course.par?.[hole - 1]), si: Number(course.si?.[hole - 1]), hcap: hcOf(pid), shown: sk.allowance === 'gross' && !sk.missing ? null : Number(SK[pid]?.holes?.[hole - 1]) || pts });
+  };
+
+  // Divisions days: each half of the field gets its own places, booby and nearest the pins.
+  let divisions = null;
+  if (DIVISION_DATES.includes(ev.event_date)) {
+    const { divs } = splitDivisions(bks, scores, P, R);
+    divisions = divs.map((ids, i) => {
+      const { ranked, prize, pins } = divisionPrizes(ids, S, P, (ev.ntp || {})[i + 1] || {}, par3Holes(cards, ev.course));
+      return { title: `Division ${i + 1}`, scores: ranked.map((pid) => ({ name: name(pid), total: S[pid].total })),
+        booby: ranked.filter((pid) => (prize[pid] || []).some((x) => /booby/i.test(x))).map(name),
+        pins: Object.entries(pins).filter(([, x]) => x.winner).map(([hole, x]) => ({ hole: Number(hole), name: name(x.winner) })) };
+    });
+  }
+
+  const changes = results.map((r) => ({ name: name(r.player_id), prev: r.prev_hcap == null ? null : Number(r.prev_hcap), next: r.new_hcap == null ? null : Number(r.new_hcap) }));
+
+  // The organiser's own words, kept on this device for each event.
+  const key = `sst_writeup_${id}`;
+  const saved = JSON.parse(localStorage.getItem(key) || '{}');
+  const field_ = (k, label, hint, rows = 3, value = '') => {
+    const el = rows ? h('textarea', { rows, placeholder: hint }) : h('input', { placeholder: hint });
+    el.value = saved[k] ?? value;
+    el.addEventListener('input', () => { saved[k] = el.value; localStorage.setItem(key, JSON.stringify(saved)); build(); });
+    return { k, el, box: h('label', {}, label, el) };
+  };
+  const site = `${location.origin}${location.pathname}`;
+  const f = [
+    field_('headline', 'Headline', 'e.g. Another Glorious Autumn Evening', 0),
+    field_('intro', 'Intro: weather, funny moments, this week\'s theme', 'Another glorious autumn evening greeted the Sunshine Tour…', 5),
+    field_('teamNotes', 'Team game colour (optional)', 'e.g. who led after 6 holes, lost pink balls…', 3),
+    field_('skinsTitle', 'Skins heading', 'Skins', 0, { one: 'One-Shot Skins', gross: 'No-Shot Skins' }[sk.allowance] || 'Skins'),
+    field_('otherPrizes', 'Other prizes (optional)', 'e.g. Nearest the pin: Mike W on the 3rd, Johnny A on the 11th…', 3),
+    field_('outro', 'Looking ahead (optional)', 'e.g. The Road to Wareham is hotting up!…', 3),
+    field_('link', 'Website link', site, 0, site),
+  ];
+  const val = (k) => f.find((x) => x.k === k).el.value;
+  const out = h('textarea', { rows: 24, style: 'width:100%;font-family:inherit' });
+  function build() {
+    out.value = buildWriteUp({
+      headline: val('headline'), intro: val('intro'), teamNotes: val('teamNotes'), otherPrizes: val('otherPrizes'), outro: val('outro'), link: val('link'),
+      skinsTitle: val('skinsTitle') || 'Skins',
+      field, course: ev.course, title: ev.title,
+      team: { game: standings.game, teams }, places, divisions,
+      scores: scores.map((x) => ({ name: name(x.player_id), total: x.total })),
+      skins: { ...skins, scoreFor, name },
+      changes,
+    });
+  }
+  async function copy() {
+    try { await navigator.clipboard.writeText(out.value); toast('Write-up copied'); }
+    catch { out.select(); document.execCommand('copy'); toast('Write-up copied'); }
+  }
+  async function share() {
+    if (navigator.share) { try { await navigator.share({ text: out.value }); return; } catch (e) { if (e.name === 'AbortError') return; } }
+    copy();
+  }
+  const warnings = [
+    ev.status !== 'final' ? 'Handicap changes appear once you press "Finalise and update handicaps" on the event page.' : null,
+    !w.order?.length ? 'No skins drawn yet: draw them on the Winnings and skins page.' : null,
+    w.order?.length && !(course.par && course.si) ? `No par and stroke index for ${ev.course}, so skins say "4-pointer" rather than birdie or par.` : null,
+    standings.missing ? `The team game needs the ${standings.missing} for each hole at ${ev.course}.` : null,
+  ].filter(Boolean);
+  show(
+    h('div', { class: 'row spread' }, h('a', { href: `#/admin/e/${id}` }, '← Back to the event'), h('a', { class: 'btn ghost small', href: `#/admin/w/${id}` }, '💷 Winnings and skins')),
+    h('h1', {}, `Write-up · ${ev.title || ev.course}`),
+    h('div', { class: 'muted' }, `${fmtDate(ev.event_date)} · ${scores.length} scores`),
+    warnings.map((x) => h('p', { class: 'flag' }, x)),
+    h('p', { class: 'muted' }, 'The results, skins and handicap changes are filled in for you. Add your own words below; the draft updates as you type. Anything in [square brackets] is still to fill in. You can also edit the draft directly before copying.'),
+    h('div', { class: 'card writeup-form' }, f.map((x) => x.box)),
+    h('h2', {}, 'Draft'),
+    out,
+    h('div', { class: 'row', style: 'margin-top:10px' }, h('button', { onclick: copy }, '📋 Copy'), h('button', { class: 'ghost', onclick: share }, 'Share'),
+      h('button', { class: 'ghost', onclick: build }, '↻ Rebuild from results')));
+  build();
 }
 
 // ---------- Hall of Fame and club history (moved from the old Google Site) ----------

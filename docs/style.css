@@ -123,3 +123,4 @@ textarea { font:inherit; padding:8px 10px; border:1px solid var(--line); border-
 .sendout-wa { background:#e7f8e3; border-radius:8px; padding:10px 12px; white-space:pre-wrap; font-size:.95rem; }
 .sendout-email table { width:auto; border-radius:0; overflow:visible; background:none; }
 .sendout-email td { border-bottom:none; }
+.writeup-form input, .writeup-form textarea { display:block; width:100%; box-sizing:border-box; margin-top:4px; font:inherit; }
