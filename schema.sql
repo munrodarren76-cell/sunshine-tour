@@ -165,6 +165,10 @@ grant execute on function results_visible(bigint), scores_in(bigint), save_score
 
 -- Winnings page (also in winnings.sql): the skins draw and prize amounts per event, and each player's breakdown.
 alter table events add column if not exists winnings jsonb;
+-- Weekly skins shot allowance ('full', 'one' or 'gross') and the organiser's lines for the
+-- night-before send-out (see sendout.sql).
+alter table events add column if not exists skins_shots text not null default 'full';
+alter table events add column if not exists sendout jsonb;
 alter table results add column if not exists winnings jsonb;
 
 -- Only the organiser can change winnings. Players can't write to events or results at all
