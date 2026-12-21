@@ -131,7 +131,7 @@ function handicapPara(changes) {
   return [intro, [...down, ...up].join('\n')].join('\n\n');
 }
 
-// d: { headline, field, course, title, intro, teamNotes, outro, link, headings, skinsTitle,
+// d: { headline, field, otherPrizes, course, title, intro, teamNotes, outro, link, headings, skinsTitle,
 //      team: { game, teams: [{ names, total, won }] }, scores: [{ name, total }], places,
 //      divisions (divisions days only): [{ title, scores, booby: [names], pins: [{ hole, name }] }],
 //      skins: { draws, carry, scoreFor(pid, hole), name(pid) }, changes: [{ name, prev, next }] }
@@ -146,6 +146,7 @@ export function buildWriteUp(d) {
       ? d.divisions.map((v) => head(v.title) + divisionPara(v)).join('\n\n')
       : head('Individual') + individualPara(d.scores, d.places || 4),
     head(d.skinsTitle || 'Skins') + skinsPara(d.skins),
+    d.otherPrizes?.trim() ? head('Other Prizes') + d.otherPrizes.trim() : null,
     head('Handicap Changes') + handicapPara(d.changes),
     d.outro?.trim() || null,
     d.link ? `All booking sheets, reports and statistics available on the website here: ${d.link}` : null,

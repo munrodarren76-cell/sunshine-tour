@@ -1738,6 +1738,7 @@ async function writeUpPage(id) {
     field_('intro', 'Intro: weather, funny moments, this week\'s theme', 'Another glorious autumn evening greeted the Sunshine Tour…', 5),
     field_('teamNotes', 'Team game colour (optional)', 'e.g. who led after 6 holes, lost pink balls…', 3),
     field_('skinsTitle', 'Skins heading', 'Skins', 0, 'Skins'),
+    field_('otherPrizes', 'Other prizes (optional)', 'e.g. Nearest the pin: Mike W on the 3rd, Johnny A on the 11th…', 3),
     field_('outro', 'Looking ahead (optional)', 'e.g. The Road to Wareham is hotting up!…', 3),
     field_('link', 'Website link', site, 0, site),
   ];
@@ -1745,7 +1746,7 @@ async function writeUpPage(id) {
   const out = h('textarea', { rows: 24, style: 'width:100%;font-family:inherit' });
   function build() {
     out.value = buildWriteUp({
-      headline: val('headline'), intro: val('intro'), teamNotes: val('teamNotes'), outro: val('outro'), link: val('link'),
+      headline: val('headline'), intro: val('intro'), teamNotes: val('teamNotes'), otherPrizes: val('otherPrizes'), outro: val('outro'), link: val('link'),
       skinsTitle: val('skinsTitle') || 'Skins',
       field, course: ev.course, title: ev.title,
       team: { game: standings.game, teams }, places, divisions,
