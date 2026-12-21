@@ -33,6 +33,8 @@ Course stats > Blobs & points counts every hole scored 0 points (a blob), or 1, 
 
 The Results, Player history, Course stats and All-time pages show every round back to 2019, not just rounds entered in the app. They replace the Points by Date, Player History, Score byHole and Hole by Pts tabs of the Charts spreadsheet, and the All Time Appearances sheet. `history.sql` already holds every season's appearances up to 2026; from 2027 the app counts them itself.
 
+Earnings were recorded in the 2016 to 2018 spreadsheets, but those rounds aren't in the app. Run `early-earnings.sql` once in Supabase > SQL Editor and Player history adds that money to each player's Earnings (with a line saying how much came from which season) whenever the chosen period covers the whole season. It also holds the 27 December 2018 round, which is in the 2019 sheet but not in the round history. No earnings were recorded before 2016.
+
 To load the history (once):
 
 1. Run `history.sql` in Supabase > SQL Editor. It adds the `courses` table (par and stroke index), the `history_rounds` table and the `all_rounds` view.
