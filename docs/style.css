@@ -116,3 +116,4 @@ a.tile .big { font-size:2rem; }
 .printsheet table.teams tr.grp td { border-top:2px solid #555; }
 .printsheet table.teams td { height:1.5em; }
 @media print { .printsheet table.teams td { height:auto; padding:2px 5px; } .printsheet table.lined tr { break-inside:avoid; } }
+.writeup-form input, .writeup-form textarea { display:block; width:100%; box-sizing:border-box; margin-top:4px; font:inherit; }
