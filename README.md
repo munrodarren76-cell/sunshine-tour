@@ -9,6 +9,10 @@ Sign-up by tee time, hole-by-hole score entry, live results, playing partners an
 
 Handicap rules live in `docs/handicap.js` and match the 2026 workbook.
 
+## Changing an event's title or message
+
+On the organiser's event page, the box near the top holds the event title and the message players see under it. Change either one and press "Save title and message". Leave the message empty to show none.
+
 ## Adding or removing tee times
 
 On the organiser's event page, the Tee times section lists every tee time with how many are booked in it. "+ Add a 1st tee time" or "+ Add a 10th tee time" adds one more at the end of that tee. "Remove" takes a tee time away: anyone booked in it moves to "Any time" for you to place, and later groups on the same tee move up one tee time with their players, so the tee times stay evenly spaced. Nothing in the database needs changing for this.
