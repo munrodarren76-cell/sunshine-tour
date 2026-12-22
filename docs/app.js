@@ -1101,6 +1101,20 @@ async function adminEvent(id) {
     try { await q(db.from('events').update({ team_game: gameSel.value }).eq('id', id)); toast(`Team game: ${teamGame(gameSel.value).name}`); route(); } catch (e) { fail(e); gameSel.value = ev.team_game || DEFAULT_GAME; }
   });
 
+  // --- title and message, both shown at the top of the players' page
+  const titleBox = h('input', { value: ev.title, placeholder: 'e.g. Christmas Meet', style: 'width:100%' });
+  const notesBox = h('input', { value: ev.notes, placeholder: 'No message', style: 'width:100%' });
+  async function saveWording() {
+    try {
+      await q(db.from('events').update({ title: titleBox.value.trim() || null, notes: notesBox.value.trim() || null }).eq('id', id));
+      toast('Title and message saved'); route();
+    } catch (e) { fail(e); }
+  }
+  const wordingSection = h('div', { class: 'card' },
+    h('label', {}, 'Event title', titleBox),
+    h('label', {}, 'Message for players (leave empty for none)', notesBox),
+    h('div', { style: 'margin-top:10px' }, h('button', { class: 'small', onclick: saveWording }, 'Save title and message')));
+
   // --- hide or reveal results
   async function setHidden(hide) {
     if (!hide && !confirm('Reveal the results to everyone now?')) return;
@@ -1491,6 +1505,7 @@ async function adminEvent(id) {
     h('div', { class: 'row', style: 'margin:10px 0' }, statusSel, h('button', { onclick: shareSignup }, 'Share sign-up link'), h('button', { class: 'ghost', onclick: share }, 'Share start list'),
       h('a', { class: 'btn ghost', href: `#/e/${id}` }, 'Players\' view'), h('a', { class: 'btn ghost', href: `#/admin/w/${id}` }, '💷 Winnings and skins'), h('a', { class: 'btn ghost', href: `#/admin/r/${id}` }, '📝 Write-up')),
     h('div', { class: 'row' }, h('span', {}, 'Team game:'), gameSel),
+    wordingSection,
     sendoutSection,
     hideSection,
     teeTimesSection,
