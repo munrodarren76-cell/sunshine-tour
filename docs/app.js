@@ -84,6 +84,16 @@ function teamStandings(ev, bks, scores, cards = {}) {
   list.sort((a, b) => b.total - a.total || a.slot - b.slot);
   return { game, list };
 }
+// The winning team slots: the organiser's own pick if they made one (winnings.teamSet), else the
+// leading group, or every group sharing the top score. Winnings saved before all the cards were
+// in can hold an old leader, so a saved team without teamSet is ignored. Without team scores
+// (standings.list is empty), it's whoever was last saved as the winner.
+function teamWinners(ev, standings, results, slotOf) {
+  const w = ev.winnings || {};
+  if (w.teamSet && w.team != null) return [].concat(w.team);
+  if (standings.list.length) return standings.list.filter((t) => t.total === standings.list[0].total).map((t) => t.slot);
+  return [...new Set(results.filter((r) => r.team_win).map((r) => slotOf[r.player_id]).filter((x) => x != null))];
+}
 // Cards for the skins draw under the event's shot allowance (events.skins_shots: full, one or gross).
 // hc(player_id) is the handicap played off. Needs the course's stroke index unless it's full shots.
 function skinsScores(ev, scores, hc, cards = {}) {
@@ -1438,14 +1448,15 @@ async function adminEvent(id) {
   // --- results and handicaps
   const recentTotals = (pid) => allScores.filter((s) => s.player_id === pid && s.events)
     .sort((a, b) => b.events.event_date.localeCompare(a.events.event_date)).map((s) => s.total);
-  // The team game leader is picked by default, unless the top score is shared.
+  // The same winner as the winnings page: the organiser's pick there, else the leader. A shared
+  // win is one option, so finalising marks every group in it.
   const standings = teamStandings(ev, bks, scores, cards);
-  const [first, second] = standings.list;
-  const leader = first && (!second || second.total < first.total) ? first.slot : null;
+  const winners = teamWinners(ev, standings, results, slotOf);
   const winSel = h('select', {}, h('option', { value: '' }, 'Winning group…'),
+    winners.length > 1 ? h('option', { value: winners.join(), selected: true }, `Shared: Groups ${winners.map((s) => groupLetter(ev, s)).join(' and ')}`) : null,
     [...new Set(bks.filter((b) => b.slot != null).map((b) => b.slot))].sort((a, b) => a - b).map((s) => {
       const t = standings.list.find((x) => x.slot === s);
-      return h('option', { value: s, selected: results.some((r) => r.team_win) ? results.some((r) => r.team_win && slotOf[r.player_id] === s) : leader === s },
+      return h('option', { value: s, selected: winners.length === 1 && winners[0] === s },
         `Group ${groupLetter(ev, s)} (${teeLabel(ev, s)})${t ? ` – ${t.total}` : ''}`);
     }));
   const lines = [...scores].sort((a, b) => b.total - a.total).map((s) => {
@@ -1470,16 +1481,18 @@ async function adminEvent(id) {
   async function finalise() {
     if (!confirm(`Finalise ${scores.length} scores and update handicaps?`)) return;
     try {
-      const win = winSel.value === '' ? null : Number(winSel.value);
+      const win = winSel.value === '' ? [] : winSel.value.split(',').map(Number);
       const rows = lines.map((l) => {
         let nh = l.rule + (l.extra && l.extraBox.checked ? l.extra.change : 0);
         let note = l.extra && l.extraBox.checked ? l.extra.reason : null;
         if (l.override.value !== '') { nh = Number(l.override.value); note = 'Manual change'; }
         // Winnings are set on the winnings page, so finalising leaves them as they are.
         return { event_id: id, player_id: l.p.id, prev_hcap: l.prev, new_hcap: Math.round(nh * 10) / 10, note,
-          team_win: win != null && slotOf[l.p.id] === win };
+          team_win: win.includes(slotOf[l.p.id]) };
       });
       await q(db.from('results').upsert(rows, { onConflict: 'event_id,player_id' }));
+      // A different winner picked here is kept for the winnings page too, so the money follows it.
+      if (win.length && win.join() !== winners.join()) await q(db.from('events').update({ winnings: { ...(ev.winnings || {}), team: win.length === 1 ? win[0] : win, teamSet: true } }).eq('id', id));
       for (const r of rows) await q(db.from('players').update({ handicap: r.new_hcap }).eq('id', r.player_id));
       await q(db.from('events').update({ status: 'final' }).eq('id', id));
       toast(resultsHidden(ev) ? 'Results final and handicaps updated. They stay hidden until you reveal them.' : 'Results final and handicaps updated'); location.hash = `#/e/${id}/results`;
@@ -1559,15 +1572,16 @@ async function winningsPage(id, print = false) {
     // Team game money a winning player, when the organiser changes it (e.g. £5 at the finale).
     teamPer: Number(saved.teamPer) > 0 ? Number(saved.teamPer) : null,
   };
-  // Team winners: the ones saved, else the leading group, or every group sharing the top score
-  // (they share the prize). Saved as one slot, or a list of slots when it's shared.
+  // Team winners (see teamWinners). Saved as one slot, or a list of slots when it's shared, with
+  // teamSet when the organiser picked someone other than the leading group.
   const standings = teamStandings(ev, bks, scores, cards);
-  const leaders = standings.list.length ? standings.list.filter((t) => t.total === standings.list[0].total).map((t) => t.slot) : [];
-  const savedWins = [...new Set(results.filter((r) => r.team_win).map((r) => slotOf[r.player_id]).filter((x) => x != null))];
+  const leaders = teamWinners({}, standings, results, slotOf);
   const R = Object.fromEntries(results.map((r) => [r.player_id, r]));
   const hcOf = (pid) => Number(R[pid]?.prev_hcap ?? P[pid]?.handicap ?? 0);
   const skinCards = skinsScores(ev, scores, hcOf, cards);
-  st.team = saved.team ?? (savedWins.length ? savedWins : leaders.length ? leaders : null);
+  st.team = teamWinners(ev, standings, results, slotOf);
+  if (!st.team.length) st.team = null;
+  st.teamSet = !!saved.teamSet && saved.team != null;
   const winSlots = () => (st.team == null ? [] : [].concat(st.team));
   // The pre-drawn order of the 18 skins holes. Kept in its own table that only the organiser can
   // read, so players can't see which holes count, and drawing it doesn't lock their cards.
@@ -1623,6 +1637,9 @@ async function winningsPage(id, print = false) {
   const skinsBox = h('div');
   const tableBox = h('div');
   const teamInfo = h('div');
+  const staleBox = h('div');
+  // Money already saved for each player, to spot when the figures have changed since.
+  let savedMoney = results.some((r) => r.winnings) ? Object.fromEntries(results.map((r) => [r.player_id, Number(r.earnings) || 0])) : null;
 
   // --- team game
   const groupSlots = [...new Set(bks.filter((b) => b.slot != null).map((b) => b.slot))].sort((a, b) => a - b);
@@ -1642,6 +1659,7 @@ async function winningsPage(id, print = false) {
     box.addEventListener('change', () => {
       const now = groupSlots.filter((x) => (x === s ? box.checked : winSlots().includes(x)));
       st.team = !now.length ? null : now.length === 1 ? now[0] : now;
+      st.teamSet = now.length > 0 && [...now].sort().join() !== [...leaders].sort().join();
       render();
     });
     return h('label', { style: 'display:flex;align-items:center;gap:4px;font-weight:normal' }, box, `Group ${groupLetter(ev, s)} (${teeLabel(ev, s)})${t ? ` – ${t.total}` : ''}`);
@@ -1760,7 +1778,8 @@ async function winningsPage(id, print = false) {
       const out = rows.map((r) => ({ event_id: id, player_id: r.pid, earnings: r.total, skins: r.skins.count, team_win: r.team > 0,
         winnings: { team: r.team, prize: r.prize, pos: r.pos || null, skins: r.skins.amount, skin_holes: r.skins.holes, other: r.other } }));
       await q(db.from('results').upsert(out, { onConflict: 'event_id,player_id' }));
-      toast('Winnings saved');
+      savedMoney = Object.fromEntries(rows.map((r) => [r.pid, r.total]));
+      toast('Winnings saved'); render();
     } catch (e) { fail(needsWinningsSql(e)); }
   }
 
@@ -1769,6 +1788,8 @@ async function winningsPage(id, print = false) {
     const { sheet, teamEach } = pay();
     const nWin = winSlots().length;
     fill(teamInfo, !nWin ? h('p', { class: 'muted' }, 'No team winner ticked.') : h('p', { class: 'muted' }, `${teamEach} each to the ${teamIds().length} players in the winning ${nWin > 1 ? `${nWin} groups (the prize is shared ${nWin} ways)` : 'group'}${teamEach.includes('/') ? '; the odd penny comes off the highest handicaps' : ''}.`));
+    fill(staleBox, savedMoney && c.rows.some((r) => (savedMoney[r.pid] || 0) !== r.total)
+      ? h('p', { class: 'flag' }, 'These figures have changed since you last saved. Press "Save winnings" to update the Results page.') : null);
     prizeSection(); skinsSection(c.skins); tableSection(c);
   }
 
@@ -1853,7 +1874,7 @@ async function winningsPage(id, print = false) {
     h('h2', {}, 'Team game'), h('div', { class: 'row' }, teamSel, h('span', { class: 'muted' }, `scored by ${standings.game.name}`)),
     h('div', { class: 'row', style: 'margin-top:6px' }, h('span', {}, 'Prize for each winning player £'), teamPerBox, h('span', { class: 'muted' }, 'shared between the teams if they tie')), teamInfo,
     h('h2', {}, 'Individual prizes'), prizeBox,
-    h('h2', {}, 'Winnings'), tableBox,
+    h('h2', {}, 'Winnings'), staleBox, tableBox,
     h('div', { style: 'margin-top:12px' }, h('button', { onclick: save }, 'Save winnings')),
     h('p', { class: 'muted' }, 'Saving puts each player\'s total on the Results page and in their season earnings. You can come back and change it at any time.'));
   show(wrap);
@@ -1896,9 +1917,9 @@ async function writeUpPage(id) {
   const w = ev.winnings || {};
   const field = scores.length || bks.length;
 
-  // Team game: the saved winner, else whoever is top.
+  // Team game: the organiser's pick, else whoever is top.
   const standings = teamStandings(ev, bks, scores, cards);
-  const winSlots = w.team != null ? [].concat(w.team) : [...new Set(results.filter((r) => r.team_win).map((r) => slotOf[r.player_id]))];
+  const winSlots = teamWinners(ev, standings, results, slotOf);
   const teams = standings.list.map((t) => ({ names: t.scores.map((x) => name(x.player_id)), total: t.total, won: winSlots.includes(t.slot) }));
 
   // Individual places paid, from the paysheet (or the organiser's own prize amounts).
