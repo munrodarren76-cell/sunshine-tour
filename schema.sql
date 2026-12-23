@@ -127,7 +127,8 @@ alter table events add column if not exists first_tee_10 text;
 alter table events add column if not exists team_game text not null default 'total';
 -- Nearest-the-pin winners for divisions events, by division then hole: {"1": {"4": player_id}}
 alter table events add column if not exists ntp jsonb not null default '{}';
--- Distance from the pin in inches on par 3s, by hole: {"4": 30}
+-- Distance from the pin on par 3s, by hole: {"4": 30}. Stored in inches (decimals allowed);
+-- the app shows and takes metres and centimetres.
 alter table scores add column if not exists pin jsonb;
 
 -- Hiding results until the organiser reveals them (also in hide-results.sql).
