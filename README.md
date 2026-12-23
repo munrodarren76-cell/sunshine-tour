@@ -9,6 +9,10 @@ Sign-up by tee time, hole-by-hole score entry, live results, playing partners an
 
 Handicap rules live in `docs/handicap.js` and match the 2026 workbook.
 
+## Home screen icon
+
+The Sunshine Tour badge shows when a player adds the app to their home screen. The pictures are in `docs/img/icons/`: `apple-touch-icon.png` is for iPhone and iPad, and `docs/manifest.webmanifest` lists the ones for Android. A phone may keep the icon it had when the app was added, so to see a new one, delete the old icon and add the app again.
+
 ## Changing an event's title or message
 
 On the organiser's event page, the box near the top holds the event title and the message players see under it. Change either one and press "Save title and message". Leave the message empty to show none.
