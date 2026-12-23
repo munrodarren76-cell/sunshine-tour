@@ -3,7 +3,7 @@ import { SUPABASE_URL, SUPABASE_ANON_KEY } from './config.js';
 import { newHandicap, extraRule, formatHandicap } from './handicap.js';
 import { TEAM_GAMES, DEFAULT_GAME, teamGame, teamScore, ghostCard } from './teamgames.js';
 import { PAYSHEET, TEAM_PRIZE, paysheet, sharePrizes, splitMoney, playSkins, randomHole, holesLeft, canDraw, shuffledHoles, SKINS_ALLOWANCES, skinsAllowance, skinsHoles } from './winnings.js';
-import { buildWriteUp, holeScore } from './writeup.js';
+import { buildWriteUp, holeScore, mergeWords } from './writeup.js';
 import { HONOURS, REPORTS, RYDER_STATS_SHEET, RYDER_CUP, SUMMER_TOURS, GALLERY, SPREADSHEETS, sheet, drive } from './archive.js';
 import { CALENDAR } from './calendar.js';
 
@@ -1881,8 +1881,8 @@ async function adminPlayers() {
 
 // ---------- post-event write-up ----------
 // Drafts the weekly report from the results in the usual order: intro, team game, individual,
-// skins, handicap changes. The organiser types the chatty bits (kept on this device per event),
-// then copies the text into WhatsApp or an email and adds the colour.
+// skins, handicap changes. The organiser types the chatty bits (saved per event and shared
+// between their devices), then copies the text into WhatsApp or an email and adds the colour.
 async function writeUpPage(id) {
   const [ev] = await q(db.from('events').select('*').eq('id', id));
   if (!ev) return show(h('p', {}, 'Event not found.'));
@@ -1934,14 +1934,55 @@ async function writeUpPage(id) {
 
   const changes = results.map((r) => ({ name: name(r.player_id), prev: r.prev_hcap == null ? null : Number(r.prev_hcap), next: r.new_hcap == null ? null : Number(r.new_hcap) }));
 
-  // The organiser's own words, kept on this device for each event.
-  const key = `sst_writeup_${id}`;
-  const saved = JSON.parse(localStorage.getItem(key) || '{}');
+  // The organiser's own words, by box, plus `draft` when they've changed the draft by hand.
+  // Kept on this device straight away, then in the writeups table, which only the organiser can
+  // read, so they can carry on from another device. `base` is that shared copy as last seen here.
+  const key = `sst_writeup_${id}`; const baseKey = `sst_writeup_base_${id}`;
+  let saved = JSON.parse(localStorage.getItem(key) || '{}');
+  let base = JSON.parse(localStorage.getItem(baseKey) || '{}');
+  // This device's words for boxes another device changed too, kept until the organiser picks.
+  const clashKey = `sst_writeup_clash_${id}`;
+  const clashes = JSON.parse(localStorage.getItem(clashKey) || '{}');
+  const keepHere = () => { for (const [k, v] of [[key, saved], [baseKey, base], [clashKey, clashes]]) localStorage.setItem(k, JSON.stringify(v)); };
+  const status = h('p', { class: 'muted', role: 'status' });
+  const clashBox = h('div', {});
+  let saveTimer, syncing = false, again = false;
+  function changed(k, v) {
+    saved[k] = v; keepHere();
+    status.textContent = 'Saving…';
+    clearTimeout(saveTimer); saveTimer = setTimeout(sync, 700);
+  }
+  async function sync() {
+    clearTimeout(saveTimer);
+    if (syncing) { again = true; return; }
+    syncing = true;
+    try {
+      const [row] = await q(db.from('writeups').select('words').eq('event_id', id));
+      const merged = mergeWords(saved, base, row?.words || null);
+      saved = merged.words; Object.assign(clashes, merged.clashes);
+      if (row) base = row.words;
+      keepHere(); showWords(); showClashes();
+      const sent = { ...saved };
+      if (Object.keys(sent).some((k) => sent[k] !== row?.words[k])) {
+        await q(db.from('writeups').upsert({ event_id: id, words: sent }, { onConflict: 'event_id' }));
+        base = sent; keepHere();
+      }
+      status.className = 'muted'; status.textContent = '✓ Saved. You can carry on from any device where you\'re logged in as the organiser.';
+    } catch (e) {
+      console.error(e);
+      status.className = 'flag';
+      status.textContent = /writeups/.test(e?.message || '') && !/row-level security/.test(e.message)
+        ? 'Saved on this device only. To share it with your other devices, run writeup.sql once in Supabase > SQL Editor (see the README).'
+        : 'Saved on this device only for now. It will be shared when you\'re back online and logged in.';
+    }
+    syncing = false;
+    if (again) { again = false; sync(); }
+  }
   const field_ = (k, label, hint, rows = 3, value = '') => {
     const el = rows ? h('textarea', { rows, placeholder: hint }) : h('input', { placeholder: hint });
     el.value = saved[k] ?? value;
-    el.addEventListener('input', () => { saved[k] = el.value; localStorage.setItem(key, JSON.stringify(saved)); build(); });
-    return { k, el, box: h('label', {}, label, el) };
+    el.addEventListener('input', () => { changed(k, el.value); build(); });
+    return { k, el, value, label, box: h('label', {}, label, el) };
   };
   const site = `${location.origin}${location.pathname}`;
   const f = [
@@ -1955,7 +1996,31 @@ async function writeUpPage(id) {
   ];
   const val = (k) => f.find((x) => x.k === k).el.value;
   const out = h('textarea', { rows: 24, style: 'width:100%;font-family:inherit' });
+  const handNote = h('p', { class: 'flag' }, 'You\'ve changed this draft by hand, so it stays as you left it. New words in the boxes above and new results won\'t go in unless you press Rebuild, which replaces your changes.');
+  out.addEventListener('input', () => { changed('draft', out.value); handNote.hidden = !saved.draft; });
+  // Puts the latest words on the page, leaving alone any box that already matches.
+  function showWords() {
+    for (const x of f) { const v = saved[x.k] ?? x.value; if (x.el.value !== v) x.el.value = v; }
+    build();
+  }
+  // Boxes changed on two devices: the shared words are in the box, this device's are offered here.
+  function showClashes() {
+    const settle = (k) => { delete clashes[k]; keepHere(); showClashes(); };
+    fill(clashBox, Object.entries(clashes).map(([k, text]) => h('div', { class: 'card' },
+      h('p', { class: 'flag' }, `"${f.find((x) => x.k === k)?.label || 'Draft'}" was also changed on another device. The other device's words are showing. This device had:`),
+      h('p', { style: 'white-space:pre-wrap' }, text),
+      h('div', { class: 'row' },
+        h('button', { class: 'small', onclick: () => { changed(k, text); showWords(); settle(k); } }, 'Use these words instead'),
+        h('button', { class: 'ghost small', onclick: () => settle(k) }, 'Leave it')))));
+  }
+  function rebuild() {
+    if (saved.draft && !confirm('Replace the changes you made in the draft with a fresh one?')) return;
+    if (saved.draft) changed('draft', '');
+    build();
+  }
   function build() {
+    handNote.hidden = !saved.draft;
+    if (saved.draft) { if (out.value !== saved.draft) out.value = saved.draft; return; }
     out.value = buildWriteUp({
       headline: val('headline'), intro: val('intro'), teamNotes: val('teamNotes'), otherPrizes: val('otherPrizes'), outro: val('outro'), link: val('link'),
       skinsTitle: val('skinsTitle') || 'Skins',
@@ -1986,12 +2051,20 @@ async function writeUpPage(id) {
     h('div', { class: 'muted' }, `${fmtDate(ev.event_date)} · ${scores.length} scores`),
     warnings.map((x) => h('p', { class: 'flag' }, x)),
     h('p', { class: 'muted' }, 'The results, skins and handicap changes are filled in for you. Add your own words below; the draft updates as you type. Anything in [square brackets] is still to fill in. You can also edit the draft directly before copying.'),
+    status, clashBox,
     h('div', { class: 'card writeup-form' }, f.map((x) => x.box)),
     h('h2', {}, 'Draft'),
-    out,
+    handNote, out,
     h('div', { class: 'row', style: 'margin-top:10px' }, h('button', { onclick: copy }, '📋 Copy'), h('button', { class: 'ghost', onclick: share }, 'Share'),
-      h('button', { class: 'ghost', onclick: build }, '↻ Rebuild from results')));
+      h('button', { class: 'ghost', onclick: rebuild }, '↻ Rebuild from results')));
   build();
+  // Fetch the latest on opening, on coming back to the page and on reconnecting; save on leaving it.
+  const resync = () => {
+    if (out.isConnected) return sync();
+    document.removeEventListener('visibilitychange', resync); window.removeEventListener('online', resync);
+  };
+  document.addEventListener('visibilitychange', resync); window.addEventListener('online', resync);
+  await sync();
 }
 
 // ---------- Hall of Fame and club history (moved from the old Google Site) ----------
