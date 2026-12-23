@@ -340,15 +340,15 @@ async function scoreView(ev, root, playerId = null) {
     const holes = prev ? [...prev.holes] : Array(18).fill(null);
     const pin = { ...(prev?.pin || {}) };
     const pinBox = (hole) => {
-      const v = pin[hole];
-      const ft = h('input', { type: 'number', min: 0, max: 99, inputmode: 'numeric', style: 'width:4.5em', value: v != null ? Math.floor(v / 12) : '' });
-      const inch = h('input', { type: 'number', min: 0, max: 11, inputmode: 'numeric', style: 'width:4.5em', value: v != null ? v % 12 : '' });
+      const v = pin[hole] != null ? pinCm(pin[hole]) : null;
+      const m = h('input', { type: 'number', min: 0, max: 99, inputmode: 'numeric', 'aria-label': `Hole ${hole} metres from the pin`, style: 'width:4.5em', value: v != null ? Math.floor(v / 100) : '' });
+      const cm = h('input', { type: 'number', min: 0, max: 99, inputmode: 'numeric', 'aria-label': `Hole ${hole} centimetres from the pin`, style: 'width:4.5em', value: v != null ? v % 100 : '' });
       const set = () => {
-        if (ft.value === '' && inch.value === '') delete pin[hole];
-        else pin[hole] = Math.max(0, Number(ft.value || 0) * 12 + Number(inch.value || 0));
+        if (m.value === '' && cm.value === '') delete pin[hole];
+        else pin[hole] = cmToPin(Math.max(0, Number(m.value || 0) * 100 + Number(cm.value || 0)));
       };
-      ft.addEventListener('input', set); inch.addEventListener('input', set);
-      return h('div', { class: 'muted', style: 'grid-column:1 / -1;font-size:.9rem' }, 'On the green? Distance from the pin: ', ft, ' ft ', inch, ' in');
+      m.addEventListener('input', set); cm.addEventListener('input', set);
+      return h('div', { class: 'muted', style: 'grid-column:1 / -1;font-size:.9rem' }, 'On the green? Distance from the pin: ', m, ' m ', cm, ' cm');
     };
     const totalEl = h('strong');
     const save = h('button', {}, 'Submit score');
@@ -486,7 +486,11 @@ function splitDivisions(bks, scores, P, R) {
 // nearest. The organiser can override any hole. A player can win a place and a nearest the pin.
 const PLACE_PRIZES = 4;
 const par3Holes = (cards, course) => (cards[course]?.par || []).map((p, i) => (Number(p) === 3 ? i + 1 : null)).filter(Boolean);
-const fmtPin = (inches) => `${Math.floor(inches / 12)}' ${inches % 12}"`;
+// Distances are entered and shown in metres and centimetres but stored in inches, as they were
+// when players entered feet and inches, so older entries and new ones compare correctly.
+const pinCm = (inches) => Math.round(Number(inches) * 2.54);
+const cmToPin = (cm) => Math.round((cm / 2.54) * 10000) / 10000;
+const fmtPin = (inches) => { const cm = pinCm(inches); return `${Math.floor(cm / 100)}m ${cm % 100}cm`; };
 const ordinal = (n) => n + (['th', 'st', 'nd', 'rd'][(n % 100 - 20) % 10] || ['th', 'st', 'nd', 'rd'][n % 100] || 'th');
 function divisionPrizes(ids, S, P, ntp, par3s) {
   // No countback: equal points share the position (two on 40 are joint 1st, the next is 3rd).
