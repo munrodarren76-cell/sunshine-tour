@@ -156,3 +156,20 @@ export function buildWriteUp(d) {
   ];
   return parts.filter(Boolean).join('\n\n');
 }
+
+// Brings together the organiser's words on this device and the shared copy in the database.
+// `base` is the shared copy as this device last saw it, which shows who changed what since.
+// A box changed on one side only takes that change. If both sides changed it, the shared words
+// are used and this device's are returned in `clashes`, so nothing is lost without asking.
+// `shared` is null when there is no shared copy yet.
+export function mergeWords(mine, base, shared) {
+  if (!shared) return { words: { ...mine }, clashes: {} };
+  const words = {}; const clashes = {};
+  for (const k of new Set([...Object.keys(mine), ...Object.keys(shared)])) {
+    const changedHere = mine[k] !== undefined && mine[k] !== base[k];
+    const changedThere = shared[k] !== undefined && shared[k] !== base[k];
+    words[k] = changedHere && !changedThere ? mine[k] : shared[k] ?? mine[k];
+    if (changedHere && changedThere && mine[k] !== shared[k] && mine[k].trim()) clashes[k] = mine[k];
+  }
+  return { words, clashes };
+}

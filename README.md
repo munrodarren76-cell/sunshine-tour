@@ -73,6 +73,12 @@ The skins allowance also changes the skins draw: the app takes the shots that do
 
 To switch this on, run `sendout.sql` once in Supabase > SQL Editor.
 
+## Post-event write-up
+
+On the organiser's event page, "📝 Write-up" drafts the weekly report from the results. Your own words, and any changes you type straight into the draft, save as you go and follow you to any device where you're logged in as the organiser, so you can write on an iPad and send from an iPhone. Once you've changed the draft by hand it stays as you left it; "↻ Rebuild from results" starts it again from the boxes and the latest results. If two devices have different words for the same box, the page shows both and lets you choose. Players can't see any of it.
+
+To switch the sharing on, run `writeup.sql` once in Supabase > SQL Editor. Until then the write-up is kept only on the device you type it on.
+
 ## Hiding results until the reveal
 
 On the organiser's event page, "🤫 Hide results from players" keeps that event's leaderboard secret. Players can still send and correct their scores, and the Results and Divisions tabs show "Results are under wraps" with a count of scores in, but nobody except the logged-in organiser can see any points. The hidden scores also stay out of Results by date, Player history and Course stats. Press "🎉 Reveal results" when you're ready and everyone can see them straight away. You can finalise while results are hidden; they stay hidden until you reveal them.
