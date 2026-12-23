@@ -134,11 +134,179 @@ function handicapPara(changes) {
   return [intro, [...down, ...up].join('\n')].join('\n\n');
 }
 
-// d: { headline, field, otherPrizes, course, title, intro, teamNotes, outro, link, headings, skinsTitle,
+// d: { style, seed, headline, field, otherPrizes, course, title, intro, teamNotes, outro, link, headings, skinsTitle,
 //      team: { game, teams: [{ names, total, won }] }, scores: [{ name, total }], places,
 //      divisions (divisions days only): [{ title, scores, booby: [names], pins: [{ hole, name }] }],
 //      skins: { draws, carry, scoreFor(pid, hole), name(pid) }, changes: [{ name, prev, next }] }
+
+// ---------- the lively style ----------
+// Same facts and order, fewer numbers, more fun. Each line has a few wordings; which one is used
+// comes from `seed`, so a rebuild gives the same text and "Different wording" picks again.
+function picker(seed) {
+  // `turn` moves on to the next wording, so a line that comes up twice doesn't repeat itself.
+  return (key, options, turn = 0) => {
+    let x = 2166136261;
+    for (const c of `${seed}|${key}`) x = Math.imul(x ^ c.charCodeAt(0), 16777619);
+    return options[((x >>> 0) + turn) % options.length];
+  };
+}
+const words = ['no', 'one', 'two', 'three', 'four', 'five', 'six', 'seven', 'eight', 'nine', 'ten', 'eleven', 'twelve'];
+const inWords = (n) => words[n] || String(n);
+const cap = (t) => t[0].toUpperCase() + t.slice(1);
+const an = (t) => (/^[aeiou]/i.test(t) ? `an ${t}` : `a ${t}`);
+
+function livelyOpener(d, pick) {
+  const n = d.field;
+  const crowd = n >= 36 ? pick('crowd', [`A bumper field of ${n} Tourists`, `No fewer than ${n} Tourists`, `A cracking turnout of ${n} Tourists`])
+    : n >= 24 ? pick('crowd', [`A healthy ${n} Tourists`, `${cap(inWords(n))} keen Tourists`, `${n} Tourists`])
+    : pick('crowd', [`${cap(inWords(n))} hardy Tourists`, `A select band of ${n} Tourists`, `${n} brave Tourists`]);
+  const verb = pick('verb', ['descended on', 'took on', 'braved', 'rocked up at']);
+  return `${crowd} ${verb} ${d.course}${d.title ? ` for the ${d.title}` : ''}.`;
+}
+
+function livelyTeam({ game, teams }, pick) {
+  if (!teams?.length) return `[Team game: ${game?.name || 'no team scores yet'}]`;
+  const who = (t) => listAnd(t.names.map(displayName));
+  const [first] = teams;
+  const winners = teams.filter((t) => t.won);
+  const top = winners.length ? winners : teams.filter((t) => t.total === first.total);
+  const lines = [pick('tgame', [`The team game was ${game.name}, and ${inWords(teams.length)} teams went at it.`,
+    `${game.name} was the team game this week, with ${inWords(teams.length)} teams chasing the pot.`,
+    `${inWords(teams.length) === 'no' ? 'No' : cap(inWords(teams.length))} teams lined up for ${game.name}.`])];
+  if (top.length > 1) {
+    lines.push(pick('ttie', [`Nothing could separate ${top.map(who).join(' and ')}, who shared the spoils on ${first.total}.`,
+      `A dead heat at the top: ${top.map(who).join(' and ')} both finished on ${first.total} and split the pot.`]));
+  } else {
+    const w = top[0];
+    const runner = teams.find((t) => t !== w);
+    const m = runner ? w.total - runner.total : 0;
+    const W = who(w), R = runner ? who(runner) : '';
+    lines.push(!runner ? `${W} took the team prize with ${w.total}.`
+      : m <= 0 ? `${W} took the team prize with ${w.total}, level with ${R}, but the pot was theirs.`
+      : m <= 2 ? pick('tclose', [`${W} pipped ${R} by ${m} to take it with ${w.total}. Tight as you like.`,
+        `${W} edged it with ${w.total}, just ${m} clear of ${R}, who'll be replaying every putt.`,
+        `${W} sneaked home with ${w.total}, ${m} ahead of ${R}. Fine margins.`])
+      : m <= 6 ? pick('tmid', [`${W} took the honours with ${w.total}, ${m} clear of ${R}.`,
+        `Top of the pile were ${W} on ${w.total}, with ${R} ${m} back in second.`,
+        `${W} did the business with ${w.total}, ${m} better than ${R}.`])
+      : pick('tbig', [`${W} romped home with ${w.total}, a whopping ${m} clear of ${R}. Card check, anyone?`,
+        `${W} ran away with it on ${w.total}, ${m} clear of the rest. Nothing to see here.`]));
+  }
+  const counts = {};
+  for (const t of teams) counts[t.total] = (counts[t.total] || 0) + 1;
+  const crowded = Object.entries(counts).filter(([, c]) => c >= 3).sort((a, b) => b[1] - a[1])[0];
+  if (crowded && Number(crowded[0]) !== first.total) lines.push(`${cap(inWords(crowded[1]))} teams finished level on ${crowded[0]}, which tells you how tight it was.`);
+  const last = teams[teams.length - 1];
+  if (teams.length >= 4 && last.total < first.total) lines.push(pick('tlast', [`Spare a thought for ${who(last)}, who propped up the table on ${last.total}. There's always next week.`,
+    `At the other end, ${who(last)} brought up the rear with ${last.total}, but by all accounts enjoyed the walk.`,
+    `And bringing up the rear on ${last.total}: ${who(last)}. We'll say no more.`]));
+  return lines.join(' ');
+}
+
+// "A on 38, B and C on 36": everyone in the paid places after the winners, in one line.
+const restLine = (rest) => rest.map((p) => `${listAnd(p.names)} on ${p.total}`).join(', then ');
+
+function livelyIndividual(scores, places, pick, cuts = new Set()) {
+  if (!scores.length) return '[No scores yet]';
+  const [win, ...rest] = leaderboard(scores, places);
+  const next = leaderboard(scores, 99)[1];
+  const m = next ? win.total - next.total : 0;
+  let text;
+  if (win.joint) {
+    text = pick('ijoint', [`It was ${an(inWords(win.names.length))}-way tie at the top, with ${listAnd(win.names)} all on ${win.total}. No countback on the Sunshine Tour, so they split the spoils.`,
+      `${listAnd(win.names)} couldn't be separated on ${win.total} points and shared the honours.`]);
+  } else if (m >= 3) {
+    text = pick('ibig', [`${win.names[0]} ran away with the individual on ${win.total} points, ${m} clear of the field.`,
+      `${win.names[0]} was in a league of one with ${win.total} points, ${m} clear.`]);
+  } else {
+    text = pick('iwin', [`${win.names[0]} took the individual with ${win.total} points${m ? `, just ${m} clear` : ''}.`,
+      `Top of the shop was ${win.names[0]} with ${win.total} points.`,
+      `${win.names[0]} landed the individual win on ${win.total}.`]);
+  }
+  if (rest.length) text += ` ${pick('irest', ['Behind them came', 'Next up were', 'Close behind:'])} ${restLine(rest)}.`;
+  if (win.total <= 33) text += ' Tough going out there, by the look of it.';
+  else if (win.names.some((n) => cuts.has(n))) text += pick('icut', [' The handicap committee has noticed (see below).', ' Cue a trip to the handicap committee (see below).']);
+  return text;
+}
+
+function livelyDivision(v, pick, cuts) {
+  const lines = [livelyIndividual(v.scores, 4, (k, o) => pick(`${v.title}${k}`, o), cuts)];
+  if (v.booby?.length) lines.push(pick(`${v.title}booby`, [`The booby prize, and our sympathy, goes to ${listAnd(v.booby.map(displayName))}.`,
+    `${listAnd(v.booby.map(displayName))} collected the booby prize, which is at least a prize.`]));
+  if (v.pins?.length) lines.push(`Nearest the pins: ${v.pins.map((x) => `${displayName(x.name)} (${ordinal(x.hole)})`).join(', ')}.`);
+  return lines.join(' ');
+}
+
+function livelySkins({ draws = [], carry = 0, scoreFor = () => null, name = (x) => x }, pick) {
+  if (!draws.length) return '[Skins: no holes drawn yet]';
+  const wins = draws.filter((d) => d.winner);
+  if (!wins.length) return `Not a single skin won all night, so £${carry} rolls on to next week. Ouch.`;
+  const lines = [];
+  let shared = 0, rolls = 0, plain = 0;
+  draws.forEach((d, i) => {
+    if (!d.winner) { shared++; return; }
+    const W = displayName(name(d.winner));
+    const sc = scoreFor(d.winner, d.hole);
+    const how = sc ? `${an(sc)} on the ${ordinal(d.hole)}` : `the ${ordinal(d.hole)}`;
+    const k = `s${i}`;
+    if (i >= 18 && shared >= 1) lines.push(`With money still on the table, extra holes were drawn until ${W} mopped up the last £${d.pot} with ${how}.`);
+    else if (shared >= 3) lines.push(pick('sroll', [`Then ${inWords(shared)} holes in a row were shared and the pot swelled to £${d.pot}, until ${W} scooped the lot with ${how}.`,
+      `${cap(inWords(shared))} holes came and went without a winner, building the pot to £${d.pot}. Step forward ${W}, with ${how}.`,
+      `The pot grew to £${d.pot} over ${inWords(shared)} shared holes before ${W} cashed in with ${how}.`], rolls++));
+    else if (shared) lines.push(pick(k, [`${W} picked up £${d.pot}, rollover and all, with ${how}.`, `A rollover made it £${d.pot} for ${W}'s ${sc || 'score'} on the ${ordinal(d.hole)}.`]));
+    else if (!lines.length) lines.push(pick(k, [`${W} got the skins rolling with ${how}, worth £${d.pot}.`, `${W} opened the skins with ${how} for £${d.pot}.`]));
+    else lines.push(pick('splain', [`${W} took £${d.pot} with ${how}.`, `£${d.pot} went to ${W} for ${how}.`, `${W} chipped in with ${how} for £${d.pot}.`], plain++));
+    shared = 0;
+  });
+  const tally = {};
+  for (const d of wins) (tally[d.winner] ||= { amount: 0, count: 0 }), tally[d.winner].amount += d.pot, tally[d.winner].count++;
+  const [bigId, big] = Object.entries(tally).sort((a, b) => b[1].amount - a[1].amount)[0];
+  const B = displayName(name(Number(bigId)));
+  if (wins.length > 1 && big.amount >= 10) lines.push(pick('sbig', [`${B} goes home £${big.amount} richer${big.count > 1 ? ` from ${inWords(big.count)} skins` : ''}. First round's on ${B}.`,
+    `Biggest winner: ${B} with £${big.amount}. Drinks are on ${B}.`]));
+  else if (wins.length > 1 && big.count > 1) lines.push(`${B} won ${inWords(big.count)} skins for £${big.amount}. Greedy.`);
+  if (carry > 0) lines.push(`£${carry} is still up for grabs.`);
+  return lines.join(' ');
+}
+
+function livelyHandicaps(changes, pick) {
+  const moved = changes.filter((c) => c.prev != null && c.next != null && whole(c.prev) !== whole(c.next));
+  if (!moved.length) return pick('hnone', ['No handicap changes this week. The handicap committee is having a quiet one.', 'Not a single handicap change this week. As you were.']);
+  const line = (c) => `* Mr ${displayName(c.name)} ${showWhole(c.prev)} (${showExact(c.prev)}) → ${showWhole(c.next)} (${showExact(c.next)})`;
+  const sort = (a, b) => a.name.localeCompare(b.name);
+  const down = moved.filter((c) => c.next < c.prev).sort(sort);
+  const up = moved.filter((c) => c.next > c.prev).sort(sort);
+  const intro = moved.length === 1 ? 'Just the one handicap change this week:'
+    : moved.length >= 8 ? pick('hmany', [`The handicap committee has been busy: ${moved.length} changes this week.`, `Brace yourselves, ${moved.length} handicap changes this week.`])
+    : `${cap(inWords(moved.length))} handicap changes this week:`;
+  const parts = [intro];
+  if (down.length) parts.push([pick('hdown', ['⬇️ Heading down (well played, and sorry):', '⬇️ Going down:']), ...down.map(line)].join('\n'));
+  if (up.length) parts.push([pick('hup', ['⬆️ Heading up (every cloud…):', '⬆️ A few more shots for next week:']), ...up.map(line)].join('\n'));
+  return parts.join('\n\n');
+}
+
+function livelyWriteUp(d) {
+  const pick = picker(`${d.seed ?? ''}`);
+  const head = (emoji, text) => (d.headings === false ? '' : `${emoji} ${text}\n`);
+  const cuts = new Set((d.changes || []).filter((c) => c.prev != null && c.next != null && whole(c.next) < whole(c.prev)).map((c) => displayName(c.name)));
+  return [
+    d.headline?.trim() || null,
+    `${livelyOpener(d, pick)}\n${d.intro?.trim() || '[Weather, funny moments and this week\'s theme]'}`,
+    head('🤝', 'Team Game') + livelyTeam(d.team, pick) + (d.teamNotes?.trim() ? `\n${d.teamNotes.trim()}` : ''),
+    d.divisions?.length
+      ? d.divisions.map((v) => head('🏆', v.title) + livelyDivision(v, pick, cuts)).join('\n\n')
+      : head('🏆', 'Individual') + livelyIndividual(d.scores, d.places || 4, pick, cuts),
+    head('💰', d.skinsTitle || 'Skins') + livelySkins(d.skins, pick),
+    d.otherPrizes?.trim() ? head('📍', 'Other Prizes') + d.otherPrizes.trim() : null,
+    head('📉', 'Handicap Changes') + livelyHandicaps(d.changes, pick),
+    d.outro?.trim() || null,
+    d.link ? `All booking sheets, reports and statistics are on the website: ${d.link}` : null,
+  ].filter(Boolean).join('\n\n');
+}
+
+// d.style: 'lively' (the default) or 'plain', the original straight-facts wording.
 export function buildWriteUp(d) {
+  if (d.style !== 'plain') return livelyWriteUp(d);
   const head = (text) => (d.headings === false ? '' : `${text}\n`);
   const opener = `${d.field} Tourists took on ${d.course}${d.title ? ` for the ${d.title}` : ''}.`;
   const parts = [
