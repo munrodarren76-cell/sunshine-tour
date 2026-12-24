@@ -146,3 +146,6 @@ textarea { font:inherit; padding:8px 10px; border:1px solid var(--line); border-
 .cal-edit:last-child { border-bottom:0; }
 .cal-edit input[type=text], .cal-edit input:not([type]) { width:150px; }
 .cal-edit input:nth-child(3) { flex:1; min-width:140px; width:auto; }
+.season { margin:10px 0; }
+.season summary { cursor:pointer; padding:10px 14px; background:#fff; border:1px solid var(--line); border-radius:12px; font-weight:700; }
+.season summary .muted { font-weight:400; }

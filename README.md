@@ -17,6 +17,10 @@ The Sunshine Tour badge shows when a player adds the app to their home screen. T
 
 On the organiser's event page, the box near the top holds the event title and the message players see under it. Change either one and press "Save title and message". Leave the message empty to show none.
 
+## Finding old events
+
+The Events page and the Organiser page list every event, grouped by season. This season shows in full; tap an earlier season to open it. Nothing drops off the list as time goes on.
+
 ## Adding or removing tee times
 
 On the organiser's event page, the Tee times section lists every tee time with how many are booked in it. "+ Add a 1st tee time" or "+ Add a 10th tee time" adds one more at the end of that tee. "Remove" takes a tee time away: anyone booked in it moves to "Any time" for you to place, and later groups on the same tee move up one tee time with their players, so the tee times stay evenly spaced. Nothing in the database needs changing for this.
