@@ -5,8 +5,8 @@ const drive = (id) => `https://drive.google.com/file/d/${id}/view?usp=sharing`;
 export { sheet, drive };
 
 // The organiser's running list of leading money winners: paste the Google Sheet's full link here.
-// While it is empty, the app shows no link to it.
-export const MONEY_LIST_URL = '';
+// The spreadsheet for the 2027 season. While this is empty, the app shows no link to it.
+export const MONEY_LIST_URL = 'https://drive.google.com/file/d/1GZ5DzskFAC7PNtDYgBrT5JBgudxdpMt1/view?usp=sharing';
 
 export const HONOURS = {
  "bramshaw": [
