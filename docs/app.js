@@ -627,7 +627,7 @@ async function partnerGroups(plist) {
 // Top 10 for playing with the most different people.
 async function mostPartners(root, plist) {
   const groups = await partnerGroups(plist);
-  const period = periodPicker(groups.map((g) => ({ round_date: g.date })), render, { initial: 'all' });
+  const period = periodPicker(groups.map((g) => ({ round_date: g.date })), render);
   const box = h('div');
   function render() {
     const [from, to] = period.range();

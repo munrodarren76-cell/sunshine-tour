@@ -39,7 +39,7 @@ Course stats > Blobs & points counts every hole scored 0 points (a blob), or 1, 
 
 ## Playing partners
 
-The Partners page starts with a top 10 of who has played with the most different people. It opens on all time, and the box above it changes it to a season, the last 12 months or a start date. It uses the tee-time groups in the app plus the team letters in the old score sheets, which start in September 2020. Letters with more than 4 players (Ryder Cup days, two-team days and mistyped letters) are left out. Below it, each player can see who they have and haven't played with this season.
+The Partners page starts with a top 10 of who has played with the most different people. It opens on this season, and the box above it changes it to an earlier season, the last 12 months, all time or a start date. It uses the tee-time groups in the app plus the team letters in the old score sheets, which start in September 2020. Letters with more than 4 players (Ryder Cup days, two-team days and mistyped letters) are left out. Below it, each player can see who they have and haven't played with this season.
 
 ## History and charts
 
