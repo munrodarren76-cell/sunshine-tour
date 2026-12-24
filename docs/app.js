@@ -4,7 +4,7 @@ import { newHandicap, extraRule, formatHandicap } from './handicap.js';
 import { TEAM_GAMES, DEFAULT_GAME, teamGame, teamScore, ghostCard } from './teamgames.js';
 import { PAYSHEET, TEAM_PRIZE, paysheet, sharePrizes, splitMoney, playSkins, randomHole, holesLeft, canDraw, shuffledHoles, SKINS_ALLOWANCES, skinsAllowance, skinsHoles } from './winnings.js';
 import { buildWriteUp, holeScore, mergeWords } from './writeup.js';
-import { HONOURS, REPORTS, RYDER_STATS_SHEET, RYDER_CUP, SUMMER_TOURS, GALLERY, SPREADSHEETS, sheet, drive } from './archive.js';
+import { HONOURS, REPORTS, RYDER_STATS_SHEET, RYDER_CUP, SUMMER_TOURS, GALLERY, SPREADSHEETS, MONEY_LIST_URL, sheet, drive } from './archive.js';
 import { CALENDAR } from './calendar.js';
 
 const db = createClient(SUPABASE_URL, SUPABASE_ANON_KEY);
@@ -730,7 +730,7 @@ async function historyPage(date) {
           .map(([t, rs]) => h('tr', {}, h('td', {}, t, rs.some((r) => r.team_win) ? ' 🏆' : ''), h('td', {}, rs.map((r) => r.player).join(', ')), h('td', { class: 'num' }, rs.reduce((n, r) => n + r.total, 0))))))] : null);
   }
   sel.addEventListener('change', render);
-  show(h('h1', {}, 'Results by date'),
+  show(h('h1', {}, 'Results by date'), moneyListLink(),
     h('div', { class: 'row' }, h('button', { class: 'ghost small', onclick: () => go(1) }, '‹ Older'), sel, h('button', { class: 'ghost small', onclick: () => go(-1) }, 'Newer ›')), root);
   render();
 }
@@ -2090,6 +2090,7 @@ async function writeUpPage(id) {
 
 // ---------- Hall of Fame and club history (moved from the old Google Site) ----------
 const ext = (href, text) => h('a', { href, target: '_blank', rel: 'noopener' }, text);
+const moneyListLink = () => MONEY_LIST_URL ? h('p', {}, '💷 ', ext(MONEY_LIST_URL, 'Leading money winners this season')) : null;
 function writeUp(text) {
   return text.split(/\n\s*\n/).map((para) => h('p', {}, para.split('\n').flatMap((line, i) => [
     i ? h('br') : null,
@@ -2131,6 +2132,7 @@ function clubPage(tab = 'honours', item) {
   } else {
     body = [h('div', { class: 'card' }, h('h2', {}, 'Season reports'), REPORTS.map((r) => h('p', {}, ext(drive(r.file), r.title)))),
       honourTable("Road to 'Bramshaw' champions", HONOURS.bramshaw),
+      moneyListLink(),
       honourTable('Leading money winners', HONOURS.money),
       honourTable('Summer Tour winners', HONOURS.summer, true)];
   }
