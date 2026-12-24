@@ -1176,7 +1176,7 @@ async function moneyPage(season) {
   }
   seasonSel.addEventListener('change', render); rankSel.addEventListener('change', render);
   show(h('h1', {}, 'Leading money winners'), h('div', { class: 'row' }, seasonSel, rankSel),
-    MONEY_LIST_URL ? h('p', {}, ext(MONEY_LIST_URL, 'Money winners spreadsheet')) : null, root);
+    MONEY_LIST_URL ? h('p', {}, ext(MONEY_LIST_URL, '2027 earnings spreadsheet')) : null, root);
   render();
 }
 
@@ -2328,7 +2328,7 @@ async function writeUpPage(id) {
 // ---------- Hall of Fame and club history (moved from the old Google Site) ----------
 const ext = (href, text) => h('a', { href, target: '_blank', rel: 'noopener' }, text);
 const moneyListLink = () => h('p', {}, '💷 ', h('a', { href: '#/money' }, 'Leading money winners'),
-  MONEY_LIST_URL ? [' · ', ext(MONEY_LIST_URL, 'Money winners spreadsheet')] : null);
+  MONEY_LIST_URL ? [' · ', ext(MONEY_LIST_URL, '2027 earnings spreadsheet')] : null);
 function writeUp(text) {
   return text.split(/\n\s*\n/).map((para) => h('p', {}, para.split('\n').flatMap((line, i) => [
     i ? h('br') : null,
