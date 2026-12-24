@@ -877,11 +877,12 @@ async function holesPage(tab = 'best') {
   const root = h('div');
   const tabs = h('div', { class: 'tabs' }, [['best', 'Best on each hole'], ['played', 'How the course played'], ['dots', 'Blobs & points']].map(([k, label]) =>
     h('a', { href: `#/holes/${k}`, class: k === tab ? 'on' : '' }, label)));
-  const minApps = h('input', { type: 'number', min: '1', value: localStorage.getItem('sst_minapps') || '10', style: 'width:5em' });
-  const period = periodPicker(hr, render, { initial: tab === 'played' ? 'day' : tab === 'dots' ? 'season' : '12m', days: tab === 'played' });
+  // Saved under a new name so a number kept from when the default was 10 doesn't override the default of 1.
+  const minApps = h('input', { type: 'number', min: '1', value: localStorage.getItem('sst_minrounds') || '1', style: 'width:5em' });
+  const period = periodPicker(hr, render, { initial: 'season', days: tab === 'played' });
   period.fillDays(courseSel.value);
   courseSel.addEventListener('change', () => { period.fillDays(courseSel.value); render(); });
-  minApps.addEventListener('change', () => { localStorage.setItem('sst_minapps', minApps.value); render(); });
+  minApps.addEventListener('change', () => { localStorage.setItem('sst_minrounds', minApps.value); render(); });
   let sortBy = 'avg';
   let dotSort = 'total', dotAsc = false;
   // Which points score the Blobs tab counts: 0 is a blob, like the editable 0 at the top of the old DotHoles tab.
@@ -902,7 +903,7 @@ async function holesPage(tab = 'best') {
       sel.forEach((r) => (byPlayer[r.player] ||= []).push(r));
       const qualified = Object.entries(byPlayer).filter(([, rs]) => rs.length >= min);
       fill(root,
-        h('p', { class: 'muted' }, `${sel.length} rounds ${period.describe()} · ${qualified.length} players with at least ${min} rounds at ${courseSel.value}.`),
+        h('p', { class: 'muted' }, `${sel.length} rounds ${period.describe()} · ${qualified.length} players with at least ${min} ${min === 1 ? 'round' : 'rounds'} at ${courseSel.value}.`),
         h('div', { class: 'holegrid' }, holeAvg.map((a, i) => {
           const top = qualified.map(([n, rs]) => ({ n, apps: rs.length, avg: avgOf(rs.map((r) => r.holes[i])) })).sort((x, y) => y.avg - x.avg || y.apps - x.apps).slice(0, 5);
           return h('div', { class: 'card' }, h('div', { class: 'row spread' }, h('strong', {}, `Hole ${i + 1}`), h('span', { class: 'muted', style: 'font-size:.85rem' }, `avg ${a.toFixed(2)}${info(i)}`)),
