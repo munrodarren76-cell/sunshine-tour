@@ -6,6 +6,7 @@ import { PAYSHEET, TEAM_PRIZE, paysheet, sharePrizes, splitMoney, playSkins, ran
 import { buildWriteUp, holeScore, mergeWords } from './writeup.js';
 import { HONOURS, REPORTS, RYDER_STATS_SHEET, RYDER_CUP, SUMMER_TOURS, GALLERY, SPREADSHEETS, sheet, drive } from './archive.js';
 import { CALENDAR } from './calendar.js';
+import { displayName } from './writeup.js';
 
 const db = createClient(SUPABASE_URL, SUPABASE_ANON_KEY);
 const app = document.getElementById('app');
@@ -228,6 +229,7 @@ async function eventPage(id, tab = 'signup', playerId = null) {
   if (!ev) return show(h('p', {}, 'Event not found.'));
   const tabList = [['signup', 'Sign up'], ['score', 'Enter score'], ['results', 'Results']];
   if (DIVISION_DATES.includes(ev.event_date)) tabList.push(['divisions', 'Divisions']);
+  if (SPOT_PRIZES[ev.event_date]) tabList.push(['prizes', 'Spot prizes']);
   const tabs = h('div', { class: 'tabs' },
     tabList.map(([k, label]) =>
       h('a', { href: `#/e/${id}/${k}`, class: k === tab ? 'on' : '' }, label)));
@@ -237,6 +239,7 @@ async function eventPage(id, tab = 'signup', playerId = null) {
   if (tab === 'signup') return signupView(ev, body);
   if (tab === 'score') return scoreView(ev, body, playerId);
   if (tab === 'divisions' && DIVISION_DATES.includes(ev.event_date)) return divisionsView(ev, body);
+  if (tab === 'prizes' && SPOT_PRIZES[ev.event_date]) return spotPrizesView(ev, body);
   return resultsView(ev, body);
 }
 
@@ -304,7 +307,10 @@ async function signupView(ev, root) {
   const game = teamGame(ev.team_game);
   const gameCard = h('div', { class: 'card game' }, h('div', {}, '🏆 Team game this week: ', h('strong', {}, game.name)),
     h('div', { class: 'muted', style: 'font-size:.9rem;margin-top:4px' }, game.rules));
-  fill(root, gameCard, status, slots,
+  const spot = SPOT_PRIZES[ev.event_date];
+  const spotCard = spot ? h('div', { class: 'card game' }, h('div', {}, '🎯 ', h('strong', {}, spot.title)),
+    h('div', { class: 'muted', style: 'font-size:.9rem;margin-top:4px' }, spotPrizeLine(spot))) : null;
+  fill(root, gameCard, spotCard, status, slots,
     h('div', { class: 'slot' }, h('h3', {}, 'Any time (organiser will place)'),
       anyTime.length ? anyTime.map((b) => h('div', { class: 'seat' + (b.player_id === me.id ? ' me' : '') }, P[b.player_id]?.name)) : h('div', { class: 'muted' }, 'Nobody yet')),
     h('p', { class: 'muted' }, `${bks.length} booked`));
@@ -335,8 +341,10 @@ async function scoreView(ev, root, playerId = null) {
   const P = byId(plist);
   // While results are hidden players can't read cards, so we only know who has sent one.
   const sent = resultsHidden(ev) && !scores.length ? await scoresIn(ev.id).catch(() => new Set()) : new Set();
-  // On divisions days players also give their distance from the pin on each par 3 they hit.
-  const pinHoles = DIVISION_DATES.includes(ev.event_date) ? par3Holes(cards, ev.course) : [];
+  // On divisions days players also give their distance from the pin on each par 3 they hit,
+  // and on spot prize days on each nearest the pin in two hole.
+  const spot = SPOT_PRIZES[ev.event_date];
+  const pinHoles = spot ? spot.pinInTwo : DIVISION_DATES.includes(ev.event_date) ? par3Holes(cards, ev.course) : [];
   if (ev.status === 'final' && !playerId) return fill(root, h('p', {}, 'Scores for this event are finalised. See Results.'));
   if (ev.winnings?.order?.length && !playerId) return fill(root, h('p', {}, 'Cards are locked: the skins draw has started. Ask the organiser if your card needs a correction.'));
 
@@ -358,7 +366,7 @@ async function scoreView(ev, root, playerId = null) {
         else pin[hole] = cmToPin(Math.max(0, Number(m.value || 0) * 100 + Number(cm.value || 0)));
       };
       m.addEventListener('input', set); cm.addEventListener('input', set);
-      return h('div', { class: 'muted', style: 'grid-column:1 / -1;font-size:.9rem' }, 'On the green? Distance from the pin: ', m, ' m ', cm, ' cm');
+      return h('div', { class: 'muted', style: 'grid-column:1 / -1;font-size:.9rem' }, spot ? '🎯 On the green in two? Distance from the pin: ' : 'On the green? Distance from the pin: ', m, ' m ', cm, ' cm');
     };
     const totalEl = h('strong');
     const save = h('button', {}, 'Submit score');
@@ -372,7 +380,8 @@ async function scoreView(ev, root, playerId = null) {
       const btns = [0, 1, 2, 3, 4, 5].map((n) => h('button', { type: 'button', class: holes[i] === n ? 'on' : '', onclick: (e) => {
         holes[i] = n; [...e.target.parentNode.children].forEach((b) => b.classList.remove('on')); e.target.classList.add('on'); update();
       } }, n));
-      return h('div', { class: 'hole' }, h('strong', {}, `Hole ${i + 1}`), h('div', { class: 'pts' }, btns), pinHoles.includes(i + 1) ? pinBox(i + 1) : null);
+      return h('div', { class: 'hole' }, h('strong', {}, `Hole ${i + 1}`), h('div', { class: 'pts' }, btns), pinHoles.includes(i + 1) ? pinBox(i + 1) : null,
+        spot?.longestDrive.includes(i + 1) ? h('div', { class: 'muted', style: 'grid-column:1 / -1;font-size:.9rem' }, '🎯 Longest drive hole. The organiser records the winner.') : null);
     });
     save.addEventListener('click', async () => {
       save.disabled = true;
@@ -524,6 +533,67 @@ function divisionPrizes(ids, S, P, ntp, par3s) {
     if (winner) { ntpWon.add(winner); add(winner, `Nearest the pin, hole ${hole}`); }
   }
   return { ranked, prize, problems, pins };
+}
+
+// Events with spot prizes for the whole field: nearest the pin in two shots, and longest drive.
+const SPOT_PRIZES = {
+  '2026-12-31': { title: 'Bert\'s spot prizes', pinInTwo: [1, 6, 10, 14, 18], longestDrive: [15] },
+};
+const holeList = (holes) => `hole${holes.length > 1 ? 's' : ''} ${holes.length > 1 ? `${holes.slice(0, -1).join(', ')} and ${holes[holes.length - 1]}` : holes[0]}`;
+const spotPrizeLine = (spot) => `Nearest the pin in two on ${holeList(spot.pinInTwo)}. Longest drive on ${holeList(spot.longestDrive)}.`;
+// Nearest the pin in two comes from the distances players enter with their score; an equal
+// nearest is shared. The organiser can pick any winner instead, and always picks the longest
+// drive. Picks are kept in events.ntp.spot, by prize: {"pin1": player_id, "drive15": player_id}.
+function spotPrizes(ev, scores, P) {
+  const spot = SPOT_PRIZES[ev.event_date];
+  if (!spot) return [];
+  const picks = ev.ntp?.spot || {};
+  const row = (key, hole, label, list) => {
+    const picked = P[picks[key]] ? picks[key] : null;
+    return { key, hole, label, list, picked, winners: picked ? [picked] : list.filter((x) => pinCm(x.d) === pinCm(list[0].d)).map((x) => x.id) };
+  };
+  return [
+    ...spot.pinInTwo.map((hole) => row(`pin${hole}`, hole, 'Nearest the pin in two', scores
+      .filter((s) => P[s.player_id] && s.pin?.[hole] != null).map((s) => ({ id: s.player_id, d: Number(s.pin[hole]) }))
+      .sort((a, b) => a.d - b.d || P[a.id].name.localeCompare(P[b.id].name)))),
+    ...spot.longestDrive.map((hole) => row(`drive${hole}`, hole, 'Longest drive', [])),
+  ];
+}
+
+async function spotPrizesView(ev, root) {
+  const [plist, bks, scores, admin] = await Promise.all([
+    players(), q(db.from('bookings').select('*').eq('event_id', ev.id)), q(db.from('scores').select('*').eq('event_id', ev.id)), isAdmin().catch(() => false),
+  ]);
+  const P = byId(plist); const spot = SPOT_PRIZES[ev.event_date];
+  const intro = h('p', {}, h('strong', {}, `${spot.title}: `), spotPrizeLine(spot));
+  if (resultsHidden(ev) && !admin) return fill(root, intro, hiddenNotice(ev, bks, await scoresIn(ev.id).catch(() => new Set())));
+  const rows = spotPrizes(ev, scores, P);
+  const field = [...new Set([...bks, ...scores].map((x) => x.player_id))].filter((id) => P[id]).sort((a, b) => P[a].name.localeCompare(P[b].name));
+  async function pick(key, value) {
+    const picks = { ...(ev.ntp?.spot || {}) };
+    if (value) picks[key] = Number(value); else delete picks[key];
+    try { await q(db.from('events').update({ ntp: { ...(ev.ntp || {}), spot: picks } }).eq('id', ev.id)); toast('Spot prize saved'); route(); } catch (e) { fail(e); }
+  }
+  const pins = rows.filter((r) => r.key.startsWith('pin')); const drives = rows.filter((r) => !r.key.startsWith('pin'));
+  const names = (r) => r.winners.map((id) => P[id].name).join(' and ');
+  const wrap = h('div', {}, resultsHidden(ev) ? hiddenBanner() : null,
+    h('div', { class: 'row spread' }, h('p', { class: 'muted', style: 'margin:0' }, `${scores.length} of ${bks.length} scores in${ev.status === 'final' ? ' · final' : ''}`),
+      h('button', { class: 'ghost small', onclick: () => wrap.classList.toggle('present') }, 'Big screen')),
+    intro,
+    h('h2', {}, 'Nearest the pin in two'),
+    h('p', { class: 'muted', style: 'margin-top:0' }, 'If you\'re on the green in two, enter your distance from the pin with your score.'),
+    h('table', {}, h('thead', {}, h('tr', {}, h('th', {}, 'Hole'), h('th', {}, 'Nearest'), h('th', {}, '2nd'), h('th', {}, '3rd'))),
+      h('tbody', {}, pins.map((r) => h('tr', {}, h('td', {}, r.hole), [0, 1, 2].map((k) => h('td', {}, r.list[k]
+        ? [r.winners.includes(r.list[k].id) ? h('strong', {}, `🏅 ${P[r.list[k].id].name}`) : P[r.list[k].id].name, ' ', h('span', { class: 'muted' }, fmtPin(r.list[k].d))] : '')))))),
+    pins.some((r) => r.picked) ? h('p', {}, 'Picked by the organiser: ', pins.filter((r) => r.picked).map((r) => `hole ${r.hole}, ${names(r)}`).join(' · ')) : null,
+    h('h2', {}, 'Longest drive'),
+    drives.map((r) => h('p', {}, `Hole ${r.hole}: `, r.winners.length ? h('strong', {}, `🏅 ${names(r)}`) : h('span', { class: 'muted' }, 'no winner recorded yet'))),
+    admin ? h('details', { class: 'card', open: true }, h('summary', {}, 'Pick the winners (organiser)'),
+      h('p', { class: 'muted' }, 'Pick the longest drive here. Leave a nearest the pin on "From distances" to use what players entered.'),
+      h('div', { class: 'row', style: 'flex-wrap:wrap;gap:8px' }, rows.map((r) => h('label', {}, `${r.label}, hole ${r.hole} `,
+        h('select', { onchange: (e) => pick(r.key, e.target.value) }, h('option', { value: '' }, r.key.startsWith('pin') ? 'From distances' : 'Not picked yet'),
+          field.map((id) => h('option', { value: id, selected: r.picked === id }, P[id].name))))))) : null);
+  fill(root, wrap);
 }
 
 async function divisionsView(ev, root) {
@@ -1264,6 +1334,7 @@ async function adminEvent(id) {
     return [
       [so.intro.trim() || fieldLine()],
       ['Team game: ', { b: g.name }, `. ${rules}${so.game_note.trim() ? ' ' + so.game_note.trim() : ''}`],
+      SPOT_PRIZES[ev.event_date] ? [{ b: SPOT_PRIZES[ev.event_date].title }, ': ', spotPrizeLine(SPOT_PRIZES[ev.event_date])] : null,
       [{ b: allowance.line }, allowance.id === 'full' ? '' : ' Individual scores and the team game are on full handicap as usual.'],
       ['Please enter scores here: ', { link: scoreUrl }],
       so.pace ? ['Please do get going as soon as possible and play at a decent pace!'] : null,
@@ -2006,12 +2077,15 @@ async function writeUpPage(id) {
     return { k, el, value, label, box: h('label', {}, label, el) };
   };
   const site = `${location.origin}${location.pathname}`;
+  // Spot prize winners so far, to start off the other prizes box.
+  const spotWords = spotPrizes(ev, scores, P).filter((x) => x.winners.length)
+    .map((x) => `${x.label} on the ${ordinal(x.hole)}: ${x.winners.map((pid) => displayName(name(pid))).join(' and ')}`).join('\n');
   const f = [
     field_('headline', 'Headline', 'e.g. Another Glorious Autumn Evening', 0),
     field_('intro', 'Intro: weather, funny moments, this week\'s theme', 'Another glorious autumn evening greeted the Sunshine Tour…', 5),
     field_('teamNotes', 'Team game colour (optional)', 'e.g. who led after 6 holes, lost pink balls…', 3),
     field_('skinsTitle', 'Skins heading', 'Skins', 0, { one: 'One-Shot Skins', gross: 'No-Shot Skins' }[sk.allowance] || 'Skins'),
-    field_('otherPrizes', 'Other prizes (optional)', 'e.g. Nearest the pin: Mike W on the 3rd, Johnny A on the 11th…', 3),
+    field_('otherPrizes', 'Other prizes (optional)', 'e.g. Nearest the pin: Mike W on the 3rd, Johnny A on the 11th…', 3, spotWords),
     field_('outro', 'Looking ahead (optional)', 'e.g. The Road to Wareham is hotting up!…', 3),
     field_('link', 'Website link', site, 0, site),
   ];
