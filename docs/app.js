@@ -136,24 +136,36 @@ function namePicker(list, onPick, { prompt = 'Find your name' } = {}) {
   return h('div', { class: 'card' }, input, grid);
 }
 
-// Who has played with whom this season, from tee-time groups of past events.
-async function partnerCounts(season, excludeEventId) {
-  const [from, to] = seasonRange(season);
+// Tee-time groups of the app's events between two dates, up to today: [{ date, ids }].
+async function appGroups(from, to, excludeEventId) {
   const evs = (await q(db.from('events').select('id,event_date').gte('event_date', from).lte('event_date', to).lte('event_date', today())))
     .filter((e) => e.id !== excludeEventId);
-  if (!evs.length) return { counts: new Map(), played: new Set() };
-  const bks = await q(db.from('bookings').select('event_id,player_id,slot').in('event_id', evs.map((e) => e.id)).not('slot', 'is', null));
+  if (!evs.length) return [];
+  const dateOf = Object.fromEntries(evs.map((e) => [e.id, e.event_date]));
+  // The database sends at most 1000 rows at a time, and a full season has more bookings than that.
+  const bks = [];
+  for (let start = 0; ; start += 1000) {
+    const page = await q(db.from('bookings').select('event_id,player_id,slot').in('event_id', evs.map((e) => e.id)).not('slot', 'is', null)
+      .order('event_id').order('player_id').range(start, start + 999));
+    bks.push(...page);
+    if (page.length < 1000) break;
+  }
   const groups = new Map();
   for (const b of bks) {
     const k = b.event_id + ':' + b.slot;
-    if (!groups.has(k)) groups.set(k, []);
-    groups.get(k).push(b.player_id);
+    if (!groups.has(k)) groups.set(k, { date: dateOf[b.event_id], ids: [] });
+    groups.get(k).ids.push(b.player_id);
   }
+  return [...groups.values()];
+}
+
+// Who has played with whom this season, from tee-time groups of past events.
+async function partnerCounts(season, excludeEventId) {
   const counts = new Map(); const played = new Set();
-  for (const g of groups.values()) {
-    for (const a of g) {
+  for (const { ids } of await appGroups(...seasonRange(season), excludeEventId)) {
+    for (const a of ids) {
       played.add(a);
-      for (const b of g) if (a !== b) {
+      for (const b of ids) if (a !== b) {
         const k = a + ':' + b; counts.set(k, (counts.get(k) || 0) + 1);
       }
     }
@@ -603,6 +615,55 @@ async function divisionsView(ev, root) {
   fill(root, wrap);
 }
 
+// Every group on record as { date, names }: the old score sheets (groups were noted from
+// September 2020) plus the app. In the sheets, more than 4 players under one letter is a
+// Ryder Cup or two-team day, or a mistyped letter, so it doesn't show who played together.
+async function partnerGroups(plist) {
+  const [rounds, app] = await Promise.all([allRounds(), appGroups('2013-01-01', today())]);
+  const old = new Map();
+  for (const r of rounds) {
+    if (r.live || !r.team) continue;
+    const k = r.round_date + ':' + r.team;
+    if (!old.has(k)) old.set(k, { date: r.round_date, names: [] });
+    old.get(k).names.push(r.player);
+  }
+  const people = byId(plist);
+  return [...[...old.values()].filter((g) => g.names.length <= 4),
+    ...app.map((g) => ({ date: g.date, names: g.ids.map((id) => people[id]?.name).filter(Boolean) }))];
+}
+
+// Top 10 for playing with the most different people.
+async function mostPartners(root, plist) {
+  const groups = await partnerGroups(plist);
+  const period = periodPicker(groups.map((g) => ({ round_date: g.date })), render);
+  const box = h('div');
+  function render() {
+    const [from, to] = period.range();
+    const met = new Map();
+    for (const g of groups) {
+      if (g.date < from || g.date > to) continue;
+      for (const a of g.names) {
+        if (!met.has(a)) met.set(a, new Set());
+        for (const b of g.names) if (a !== b) met.get(a).add(b);
+      }
+    }
+    const all = [...met].map(([name, set]) => ({ name, n: set.size })).filter((r) => r.n)
+      .sort((a, b) => b.n - a.n || a.name.localeCompare(b.name));
+    const top = all.slice(0, 10);
+    const level = top.length ? all.slice(10).filter((r) => r.n === top[top.length - 1].n).length : 0;
+    const meName = plist.find((p) => p.id === me.id)?.name;
+    fill(box, top.length ? h('table', {},
+      h('thead', {}, h('tr', {}, h('th', {}, 'Player'), h('th', { class: 'num' }, 'Different partners'))),
+      h('tbody', {}, top.map((r) => h('tr', { class: r.name === meName ? 'me' : '' },
+        h('td', {}, `${all.findIndex((x) => x.n === r.n) + 1}. `, playerLink(r.name)), h('td', { class: 'num' }, h('strong', {}, r.n))))))
+      : h('p', { class: 'muted' }, 'No groups in these dates.'),
+    level ? h('p', { class: 'muted' }, `${level} more ${level === 1 ? 'player is' : 'players are'} level with ${top[top.length - 1].n}.`) : null);
+  }
+  fill(root, h('div', { class: 'row', style: 'margin-bottom:10px' }, period.el), box,
+    h('p', { class: 'muted', style: 'font-size:.85rem' }, 'Groups have been recorded since September 2020. Ryder Cup and other big team days are left out, as the sheets don\'t show who played with whom.'));
+  render();
+}
+
 async function partnersPage() {
   const plist = await players();
   const season = seasonOf(today());
@@ -622,9 +683,13 @@ async function partnersPage() {
       done.length ? h('table', {}, h('tbody', {}, done.map(([o, n]) => h('tr', {}, h('td', {}, o.name), h('td', { class: 'num' }, `${n}×`))))) : h('p', { class: 'muted' }, 'No rounds yet this season.'));
   }
   function pick() { fill(root, namePicker(plist, view)); }
-  show(h('h1', {}, `Playing partners ${season}`), h('p', { class: 'muted' }, 'Worked out from the tee-time groups of each event this season.'), root);
+  const top = h('div', {}, h('p', { class: 'muted' }, 'Loading…'));
+  show(h('h1', {}, 'Most different playing partners: top 10'), top,
+    h('h1', { style: 'margin-top:1.4em' }, `Playing partners ${season}`), h('p', { class: 'muted' }, 'Worked out from the tee-time groups of each event this season.'), root);
   const who = me.id && plist.find((p) => p.id === me.id);
   who ? view(who) : pick();
+  // The rest of the page works without the top 10, so it doesn't wait for it or fail with it.
+  mostPartners(top, plist).catch((err) => { console.error(err); fill(top, h('p', { class: 'muted' }, 'The top 10 couldn\'t be loaded. Refresh the page to try again.')); });
 }
 
 // ---------- history and charts (all rounds: the old spreadsheets plus the app) ----------
