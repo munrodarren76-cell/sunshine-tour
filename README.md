@@ -41,6 +41,8 @@ Course stats > Blobs & points counts every hole scored 0 points (a blob), or 1, 
 
 The Results, Player history, Course stats and All-time pages show every round back to 2013, when the Sunshine Tour began, not just rounds entered in the app. They replace the Points by Date, Player History, Score byHole and Hole by Pts tabs of the Charts spreadsheet, and the All Time Appearances sheet. `history.sql` already holds every season's appearances up to 2026; from 2027 the app counts them itself.
 
+"💷 Leading money winners" at the top of Results (and in Hall of Fame) ranks each season's players by money won, £ for £ or net profit, from the winnings saved for each event. To show a link to a Google Sheet version next to it, paste the sheet's link into `MONEY_LIST_URL` in `docs/archive.js`.
+
 Rounds from 2013 to 27 December 2018 come from the old Handicaps & Earnings spreadsheets: run `pre-2019-rounds.sql` once in Supabase > SQL Editor, after `history.sql`. Those rounds have each player's total, new handicap and (from 2016) earnings, but no hole-by-hole scores and no course, so they are all down as WWGC. Earnings weren't recorded before 2016.
 
 To load the history (once):

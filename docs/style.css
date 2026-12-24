@@ -56,6 +56,7 @@ td.num, th.num { text-align:right; font-variant-numeric:tabular-nums; }
 .scroll td:first-child, .scroll th:first-child { position:sticky; left:0; background:#fff; z-index:1; }
 table.cards { font-size:.9rem; }
 table.cards th, table.cards td { padding:6px 5px; white-space:nowrap; }
+@media (max-width:420px) { table.money { font-size:.85rem; } table.money th, table.money td { padding:6px 3px; } }
 td.best { background:var(--green-l); color:var(--green); font-weight:700; }
 tr.avg td { color:var(--muted); font-size:.85rem; background:var(--bg); }
 .holegrid { display:grid; grid-template-columns:repeat(auto-fill,minmax(220px,1fr)); gap:8px; }
