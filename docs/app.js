@@ -36,6 +36,20 @@ function toast(msg) {
 }
 function fail(err) { console.error(err); toast(err?.message || String(err)); }
 async function q(promise) { const { data, error } = await promise; if (error) throw error; return data; }
+// Every row of a query. The database sends at most 1000 rows at a time, so this asks for them a page
+// at a time. build() makes the query afresh for each page, and must put the rows in a fixed order
+// (ending in something unique, such as id) so no row is missed or repeated between pages.
+const PAGE = 1000;
+async function qAll(build) {
+  const page = (k) => q(build().range(k * PAGE, (k + 1) * PAGE - 1));
+  const out = [...await page(0)];
+  if (out.length < PAGE) return out;
+  for (let k = 1; ; k += 4) {
+    const pages = await Promise.all([k, k + 1, k + 2, k + 3].map(page));
+    pages.forEach((p) => out.push(...p));
+    if (pages.some((p) => p.length < PAGE)) return out;
+  }
+}
 
 const LETTERS = 'ABCDEFGHIJKLMNOPQRSTUVWXYZ';
 // Slots 0..groups-1 go off the 1st tee, the rest off the 10th.
@@ -143,14 +157,8 @@ async function appGroups(from, to, excludeEventId) {
     .filter((e) => e.id !== excludeEventId);
   if (!evs.length) return [];
   const dateOf = Object.fromEntries(evs.map((e) => [e.id, e.event_date]));
-  // The database sends at most 1000 rows at a time, and a full season has more bookings than that.
-  const bks = [];
-  for (let start = 0; ; start += 1000) {
-    const page = await q(db.from('bookings').select('event_id,player_id,slot').in('event_id', evs.map((e) => e.id)).not('slot', 'is', null)
-      .order('event_id').order('player_id').range(start, start + 999));
-    bks.push(...page);
-    if (page.length < 1000) break;
-  }
+  const bks = await qAll(() => db.from('bookings').select('event_id,player_id,slot').in('event_id', evs.map((e) => e.id)).not('slot', 'is', null)
+    .order('event_id').order('player_id'));
   const groups = new Map();
   for (const b of bks) {
     const k = b.event_id + ':' + b.slot;
@@ -192,8 +200,24 @@ function welcomePage() {
       h('a', { href: 'https://wa.me/?text=' + encodeURIComponent(INVITE(url)), target: '_blank', rel: 'noopener', class: 'btn whatsapp' }, 'Share on WhatsApp'))));
 }
 
+// Every event, newest first, with just the columns the lists show.
+const eventList = () => qAll(() => db.from('events').select('id,event_date,title,course,status').order('event_date', { ascending: false }).order('id', { ascending: false }));
+// Events under a heading for each season, newest first. This season (or the newest one listed) shows
+// in full; the others open with a tap, and stay open when you come back from an event.
+const openSeasons = new Set();
+function bySeason(evs, item) {
+  const seasons = [...new Set(evs.map((e) => seasonOf(e.event_date)))].sort((a, b) => b - a);
+  const main = seasons.includes(seasonOf(today())) ? seasonOf(today()) : seasons[0];
+  return seasons.map((y) => {
+    const list = evs.filter((e) => seasonOf(e.event_date) === y);
+    if (y === main) return [h('h2', {}, seasonLabel(y)), list.map(item)];
+    return h('details', { class: 'season', open: openSeasons.has(y), ontoggle: (e) => { e.target.open ? openSeasons.add(y) : openSeasons.delete(y); } },
+      h('summary', {}, seasonLabel(y), h('span', { class: 'muted' }, ` · ${list.length} event${list.length === 1 ? '' : 's'}`)), list.map(item));
+  });
+}
+
 async function homePage() {
-  const evs = await q(db.from('events').select('*').order('event_date', { ascending: false }).limit(30));
+  const evs = await eventList();
   const upcoming = evs.filter((e) => e.event_date >= today()).reverse();
   const past = evs.filter((e) => e.event_date < today());
   const item = (e) => h('a', { href: `#/e/${e.id}`, class: 'card row spread', style: 'text-decoration:none;color:inherit' },
@@ -202,7 +226,7 @@ async function homePage() {
   show(
     h('h1', {}, 'Events'),
     upcoming.length ? upcoming.map(item) : h('p', { class: 'muted' }, 'No events coming up yet.'),
-    past.length ? [h('h2', {}, 'Recent'), past.map(item)] : null,
+    past.length ? [h('h1', { style: 'margin-top:1.4em' }, 'Past events'), bySeason(past, item)] : null,
   );
 }
 
@@ -786,16 +810,7 @@ async function partnersPage() {
 let roundsCache = null, coursesCache = null;
 async function allRounds() {
   if (roundsCache) return roundsCache;
-  const page = (from) => db.from('all_rounds').select('*').order('round_date').order('key').range(from, from + 999);
-  const first = await page(0).then((r) => { if (r.error) throw r.error; return r; });
-  const out = [...first.data];
-  if (first.data.length === 1000) {
-    for (let from = 1000; ; from += 4000) {
-      const pages = await Promise.all([0, 1, 2, 3].map((k) => q(page(from + k * 1000))));
-      pages.forEach((p) => out.push(...p));
-      if (pages.some((p) => p.length < 1000)) break;
-    }
-  }
+  const out = await qAll(() => db.from('all_rounds').select('*').order('round_date').order('key'));
   out.forEach((r) => { r.earnings = Number(r.earnings || 0); r.new_hcap = r.new_hcap == null ? null : Number(r.new_hcap); });
   return (roundsCache = out);
 }
@@ -1135,8 +1150,8 @@ async function holesPage(tab = 'best') {
 // Appearances by player and season: { player: { season: count } }.
 async function seasonAppearances() {
   const [seed, live] = await Promise.all([
-    q(db.from('season_appearances').select('*').range(0, 4999)),
-    q(db.from('all_rounds').select('player,round_date').eq('live', true).range(0, 9999)),
+    qAll(() => db.from('season_appearances').select('*').order('player').order('season')),
+    qAll(() => db.from('all_rounds').select('player,round_date').eq('live', true).order('key')),
   ]);
   const lastSeeded = Math.max(2026, ...seed.map((r) => r.season));
   const apps = {};
@@ -1248,7 +1263,7 @@ async function adminPage(sub, id, extra) {
   if (sub === 'calendar') return adminCalendar();
   if (sub === 'w' && id) return winningsPage(Number(id), extra === 'print');
   if (sub === 'r' && id) return writeUpPage(Number(id));
-  const evs = await q(db.from('events').select('*').order('event_date', { ascending: false }).limit(40));
+  const evs = await eventList();
   const f = {
     date: h('input', { type: 'date', value: today() }), course: h('input', { value: 'WWGC' }), title: h('input', { placeholder: 'e.g. Christmas Meet' }),
     tee: h('input', { type: 'time', value: '09:30' }), interval: h('input', { type: 'number', value: 8, min: 5, max: 15 }),
@@ -1276,7 +1291,7 @@ async function adminPage(sub, id, extra) {
       h('a', { class: 'btn ghost small', href: '#/admin/calendar' }, 'Calendar'),
       h('button', { class: 'ghost small', onclick: async () => { await db.auth.signOut(); route(); } }, 'Log out'))),
     next ? [h('h2', {}, next.event_date >= today() ? 'Next event' : 'Latest event'), eventLink(next, true)] : null,
-    others.length ? [h('h2', {}, 'Other events'), others.map((e) => eventLink(e))] : null,
+    others.length ? [h('h1', { style: 'margin-top:1.4em' }, 'Other events'), bySeason(others, (e) => eventLink(e))] : null,
     h('div', { class: 'card' }, h('h2', { style: 'margin-top:0' }, 'New event'),
       h('div', { class: 'row' }, h('div', {}, h('label', {}, 'Date'), f.date), h('div', {}, h('label', {}, 'Course'), f.course), h('div', {}, h('label', {}, 'Title'), f.title)),
       h('div', { class: 'row' }, h('div', {}, h('label', {}, '1st tee: first time'), f.tee), h('div', {}, h('label', {}, '1st tee: tee times'), f.groups), h('div', {}, h('label', {}, 'Minutes apart'), f.interval)),
@@ -1297,8 +1312,9 @@ function downloadCsv(filename, rows) {
 }
 async function exportScores() {
   try {
-    const [plist, evs, bks, scores, results] = await Promise.all([players(true), q(db.from('events').select('*')), q(db.from('bookings').select('*')),
-      q(db.from('scores').select('*')), q(db.from('results').select('*'))]);
+    const [plist, evs, bks, scores, results] = await Promise.all([players(true), qAll(() => db.from('events').select('*').order('id')),
+      qAll(() => db.from('bookings').select('*').order('id')), qAll(() => db.from('scores').select('*').order('id')),
+      qAll(() => db.from('results').select('*').order('event_id').order('player_id'))]);
     const P = byId(plist); const E = byId(evs);
     const B = Object.fromEntries(bks.map((b) => [b.event_id + ':' + b.player_id, b]));
     const R = Object.fromEntries(results.map((r) => [r.event_id + ':' + r.player_id, r]));
@@ -1336,7 +1352,7 @@ async function adminEvent(id) {
   if (!ev) return show(h('p', {}, 'Event not found.'));
   const [plist, bks, scores, results, allScores, cards] = await Promise.all([
     players(true), q(db.from('bookings').select('*').eq('event_id', id)), q(db.from('scores').select('*').eq('event_id', id)),
-    q(db.from('results').select('*').eq('event_id', id)), q(db.from('scores').select('player_id,total,events(event_date)').lte('events.event_date', ev.event_date)),
+    q(db.from('results').select('*').eq('event_id', id)), qAll(() => db.from('scores').select('player_id,total,events!inner(event_date)').lte('events.event_date', ev.event_date).order('id')),
     courseCards().catch(() => ({})),
   ]);
   const P = byId(plist); const R = Object.fromEntries(results.map((r) => [r.player_id, r]));
