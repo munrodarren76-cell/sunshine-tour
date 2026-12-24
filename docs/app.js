@@ -427,7 +427,20 @@ async function resultsView(ev, root) {
       final ? h('td', { class: 'num' }, r ? `${formatHandicap(r.prev_hcap)} → ${formatHandicap(r.new_hcap)}` : '') : null,
       paid ? h('td', { class: 'num' }, r && Number(r.earnings) ? [money(r.earnings), winningsDetail(r)] : '') : null);
   });
-  // Team game
+  const wrap = h('div', {}, admin ? hiddenBanner() : null,
+    h('div', { class: 'row spread' }, h('p', { class: 'muted', style: 'margin:0' }, `${scores.length} of ${bks.length} scores in${final ? ' · final' : ''}`),
+      h('button', { class: 'ghost small', onclick: () => wrap.classList.toggle('present') }, 'Big screen')),
+    h('table', {}, h('thead', {}, h('tr', {}, h('th', { class: 'num' }, '#'), h('th', {}, 'Player'), h('th', {}, 'Grp'), h('th', { class: 'num' }, 'Pts'),
+      final ? h('th', { class: 'num' }, 'Handicap') : null, paid ? h('th', { class: 'num' }, 'Winnings') : null)), h('tbody', {}, rows)),
+    skinsDraw(ev, scores, P, R, cards),
+    teamGameSection(ev, bks, scores, results, P, cards));
+  fill(root, wrap);
+}
+
+// The team game for an event: every group's score by that week's game, best first, and hole by hole.
+// Shown on the event's results tab and on the Results by date page.
+function teamGameSection(ev, bks, scores, results, P, cards) {
+  const slotOf = Object.fromEntries(bks.map((b) => [b.player_id, b.slot]));
   const { game, list: teams, missing } = teamStandings(ev, bks, scores, cards);
   const teamName = (t) => `Group ${groupLetter(ev, t.slot)} (${teeLabel(ev, t.slot)})`;
   const groupRows = teams.map((t, i) => h('tr', {}, h('td', { class: 'num' }, i + 1),
@@ -440,17 +453,12 @@ async function resultsView(ev, root) {
     h('div', { class: 'scroll', style: 'overflow-x:auto' }, h('table', { class: 'cards' },
       h('thead', {}, h('tr', {}, h('th', {}, 'Group'), Array.from({ length: 18 }, (_, i) => h('th', { class: 'num' }, i + 1)), h('th', { class: 'num' }, 'Total'))),
       h('tbody', {}, teams.map((t) => h('tr', {}, h('td', {}, groupLetter(ev, t.slot)), t.holes.map((x) => h('td', { class: 'num' }, x)), h('td', { class: 'num' }, h('strong', {}, t.total)))))))) : null;
-  const wrap = h('div', {}, admin ? hiddenBanner() : null,
-    h('div', { class: 'row spread' }, h('p', { class: 'muted', style: 'margin:0' }, `${scores.length} of ${bks.length} scores in${final ? ' · final' : ''}`),
-      h('button', { class: 'ghost small', onclick: () => wrap.classList.toggle('present') }, 'Big screen')),
-    h('table', {}, h('thead', {}, h('tr', {}, h('th', { class: 'num' }, '#'), h('th', {}, 'Player'), h('th', {}, 'Grp'), h('th', { class: 'num' }, 'Pts'),
-      final ? h('th', { class: 'num' }, 'Handicap') : null, paid ? h('th', { class: 'num' }, 'Winnings') : null)), h('tbody', {}, rows)),
-    skinsDraw(ev, scores, P, R, cards),
+  return [
     missing && scores.length ? [h('h2', {}, `Team game: ${game.name}`), h('p', { class: 'flag' }, `Team scores need the ${missing} for each hole at ${ev.course}. The organiser can add it in the courses table.`)] : null,
     groupRows.length ? [h('h2', {}, `Team game: ${game.name}`), h('p', { class: 'muted', style: 'margin-top:0' }, game.rules, teams.some((t) => t.ghost) ? ' A 3-ball gets an imaginary 4th player whose score on each hole is the middle of the 3 scores.' : ''),
       h('table', {}, h('thead', {}, h('tr', {}, h('th', { class: 'num' }, '#'), h('th', {}, 'Group'), h('th', { class: 'num' }, 'Cards'), h('th', { class: 'num' }, 'Team score'))), h('tbody', {}, groupRows)),
-      holeTable] : null);
-  fill(root, wrap);
+      holeTable] : null,
+  ].flat();
 }
 
 // What a player's winnings were made of, from the winnings page.
@@ -699,15 +707,37 @@ async function historyPage(date) {
   const sel = h('select', {}, dates.map((d) => h('option', { value: d }, fmtDate(d) + ' · ' + rounds.find((r) => r.round_date === d).course)));
   sel.value = dates.includes(date) ? date : dates[0];
   const root = h('div');
+  // Rounds played in the app get the week's own team game and the start list's group letters, from
+  // the event itself. Older rounds only have a team letter, so theirs is points added together.
+  const played = {};
+  const playedOn = (d) => (played[d] ||= (async () => {
+    const evs = await q(db.from('events').select('*').eq('event_date', d));
+    const [plist, cards] = await Promise.all([players(), courseCards().catch(() => ({}))]);
+    const P = byId(plist);
+    return Promise.all(evs.map(async (ev) => {
+      const [bks, scores, results] = await Promise.all(['bookings', 'scores', 'results'].map((t) => q(db.from(t).select('*').eq('event_id', ev.id))));
+      const slotOf = Object.fromEntries(bks.map((b) => [b.player_id, b.slot]));
+      return { letters: Object.fromEntries(scores.map((s) => ['s' + s.id, slotOf[s.player_id] != null ? groupLetter(ev, slotOf[s.player_id]) : ''])),
+        section: () => teamGameSection(ev, bks, scores, results, P, cards) };
+    }));
+  })().catch((e) => { delete played[d]; throw e; }));
   const go = (step) => { const i = dates.indexOf(sel.value) + step; if (i >= 0 && i < dates.length) { sel.value = dates[i]; render(); } };
-  function render() {
-    history.replaceState(null, '', '#/history/' + sel.value);
+  async function render() {
+    const d = sel.value;
+    history.replaceState(null, '', '#/history/' + d);
+    let evs = [];
+    if (rounds.some((r) => r.round_date === d && r.live)) {
+      try { evs = await playedOn(d); } catch (e) { fail(e); }
+      if (sel.value !== d) return; // another date was picked meanwhile
+    }
+    const letters = Object.assign({}, ...evs.map((x) => x.letters));
+    const teamOf = (r) => (r.live ? letters[r.key] : r.team) || '';
     const day = rounds.filter((r) => r.round_date === sel.value).sort((a, b) => b.total - a.total || a.player.localeCompare(b.player));
     const withHoles = day.filter((r) => r.holes);
     const best = Array.from({ length: 18 }, (_, i) => Math.max(...withHoles.map((r) => r.holes[i])));
     const holeAvg = Array.from({ length: 18 }, (_, i) => avgOf(withHoles.map((r) => r.holes[i])));
     const teams = {};
-    day.forEach((r) => { if (r.team) (teams[r.team] ||= []).push(r); });
+    day.forEach((r) => { if (r.team && !r.live) (teams[r.team] ||= []).push(r); });
     let pos = 0, last = null;
     const showHoles = withHoles.length > 0;
     fill(root,
@@ -717,7 +747,7 @@ async function historyPage(date) {
           h('th', { class: 'num' }, 'Pts'), h('th', { class: 'num' }, 'H\'cap'), h('th', { class: 'num' }, 'Won'))),
         h('tbody', {}, day.map((r, i) => {
           if (r.total !== last) { pos = i + 1; last = r.total; }
-          return h('tr', {}, h('td', {}, `${pos}. `, playerLink(r.player), r.team_win ? ' 🏆' : ''), h('td', {}, r.team || ''),
+          return h('tr', {}, h('td', {}, `${pos}. `, playerLink(r.player), r.team_win ? ' 🏆' : ''), h('td', {}, teamOf(r)),
             showHoles ? (r.holes || Array(18).fill('')).map((x, k) => h('td', { class: 'num' + (r.holes && x === best[k] ? ' best' : '') }, x)) : null,
             h('td', { class: 'num' }, h('strong', {}, r.total)), h('td', { class: 'num' }, r.new_hcap != null ? formatHandicap(r.new_hcap) : ''),
             h('td', { class: 'num' }, r.earnings ? money(r.earnings) : ''));
@@ -725,7 +755,8 @@ async function historyPage(date) {
         showHoles ? h('tr', { class: 'avg' }, h('td', {}, 'Average'), h('td', {}), holeAvg.map((x) => h('td', { class: 'num' }, x.toFixed(1))),
           h('td', { class: 'num' }, avgOf(day.map((r) => r.total)).toFixed(1)), h('td', {}), h('td', {})) : null))),
       showHoles ? h('p', { class: 'muted', style: 'font-size:.85rem' }, 'Highlighted: the best score on each hole that day.') : null,
-      Object.keys(teams).length > 1 ? [h('h2', {}, 'Teams'), h('table', {}, h('thead', {}, h('tr', {}, h('th', {}, 'Team'), h('th', {}, 'Players'), h('th', { class: 'num' }, 'Total pts'))),
+      evs.map((x) => x.section()),
+      Object.keys(teams).length > 1 ? [h('h2', {}, 'Teams'), h('p', { class: 'muted', style: 'margin-top:0' }, 'The week\'s team game wasn\'t recorded for this round, so these are the players\' points added together. 🏆 marks the winning team on the night.'), h('table', {}, h('thead', {}, h('tr', {}, h('th', {}, 'Team'), h('th', {}, 'Players'), h('th', { class: 'num' }, 'Total pts'))),
         h('tbody', {}, Object.entries(teams).sort((a, b) => b[1].reduce((n, r) => n + r.total, 0) - a[1].reduce((n, r) => n + r.total, 0))
           .map(([t, rs]) => h('tr', {}, h('td', {}, t, rs.some((r) => r.team_win) ? ' 🏆' : ''), h('td', {}, rs.map((r) => r.player).join(', ')), h('td', { class: 'num' }, rs.reduce((n, r) => n + r.total, 0))))))] : null);
   }
