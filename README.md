@@ -89,7 +89,9 @@ To switch this on, run `sendout.sql` once in Supabase > SQL Editor.
 
 ## Post-event write-up
 
-On the organiser's event page, "📝 Write-up" drafts the weekly report from the results. Your own words, and any changes you type straight into the draft, save as you go and follow you to any device where you're logged in as the organiser, so you can write on an iPad and send from an iPhone. Once you've changed the draft by hand it stays as you left it; "↻ Rebuild from results" starts it again from the boxes and the latest results. If two devices have different words for the same box, the page shows both and lets you choose. Players can't see any of it.
+On the organiser's event page, "📝 Write-up" drafts the weekly report from the results. Your own words, and any changes you type straight into the draft, save as you go and follow you to any device where you're logged in as the organiser, so you can write on an iPad and send from an iPhone. Once you've changed the draft by hand it stays as you left it; "↻ Rebuild from results" starts it again from the boxes and the latest results. If two devices have different words for the same box, the page shows both and lets you choose. Players can't see any of it until you show it to them.
+
+Once the event is final, press "Show to players" under the draft and the write-up becomes the first thing players see when they open the event, on a Report tab. They get a copy of the draft as it was when you pressed the button, so later changes only show after "Update players' report". "Take it down" removes it. A finished event without a report opens on its results. The copy is kept in the event's `sendout` column (see `sendout.sql`), so there is nothing new to run.
 
 To switch the sharing on, run `writeup.sql` once in Supabase > SQL Editor. Until then the write-up is kept only on the device you type it on.
 
