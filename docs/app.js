@@ -537,10 +537,11 @@ function divisionPrizes(ids, S, P, ntp, par3s) {
 
 // Events with spot prizes for the whole field: nearest the pin in two shots, and longest drive.
 const SPOT_PRIZES = {
-  '2026-12-31': { title: 'Bert\'s spot prizes', pinInTwo: [1, 6, 10, 14, 18], longestDrive: [15] },
+  '2026-12-31': { title: 'Bert\'s spot prizes', pinInTwo: [1, 6, 10, 14, 18], longestDrive: [15],
+    rule: 'You can win more than one, but you must stay for the presentation to win a prize.' },
 };
 const holeList = (holes) => `hole${holes.length > 1 ? 's' : ''} ${holes.length > 1 ? `${holes.slice(0, -1).join(', ')} and ${holes[holes.length - 1]}` : holes[0]}`;
-const spotPrizeLine = (spot) => `Nearest the pin in two on ${holeList(spot.pinInTwo)}. Longest drive on ${holeList(spot.longestDrive)}.`;
+const spotPrizeLine = (spot) => `Nearest the pin in two on ${holeList(spot.pinInTwo)}. Longest drive on ${holeList(spot.longestDrive)}. ${spot.rule}`;
 // Nearest the pin in two comes from the distances players enter with their score; an equal
 // nearest is shared. The organiser can pick any winner instead, and always picks the longest
 // drive. Picks are kept in events.ntp.spot, by prize: {"pin1": player_id, "drive15": player_id}.
@@ -589,7 +590,7 @@ async function spotPrizesView(ev, root) {
     h('h2', {}, 'Longest drive'),
     drives.map((r) => h('p', {}, `Hole ${r.hole}: `, r.winners.length ? h('strong', {}, `🏅 ${names(r)}`) : h('span', { class: 'muted' }, 'no winner recorded yet'))),
     admin ? h('details', { class: 'card', open: true }, h('summary', {}, 'Pick the winners (organiser)'),
-      h('p', { class: 'muted' }, 'Pick the longest drive here. Leave a nearest the pin on "From distances" to use what players entered.'),
+      h('p', { class: 'muted' }, 'Pick the longest drive here. Leave a nearest the pin on "From distances" to use what players entered. If a winner hasn\'t stayed for the presentation, pick the next nearest instead.'),
       h('div', { class: 'row', style: 'flex-wrap:wrap;gap:8px' }, rows.map((r) => h('label', {}, `${r.label}, hole ${r.hole} `,
         h('select', { onchange: (e) => pick(r.key, e.target.value) }, h('option', { value: '' }, r.key.startsWith('pin') ? 'From distances' : 'Not picked yet'),
           field.map((id) => h('option', { value: id, selected: r.picked === id }, P[id].name))))))) : null);
