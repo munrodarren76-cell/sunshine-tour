@@ -4,6 +4,10 @@ const sheet = (id) => `https://docs.google.com/spreadsheets/d/${id}/edit?usp=sha
 const drive = (id) => `https://drive.google.com/file/d/${id}/view?usp=sharing`;
 export { sheet, drive };
 
+// The organiser's running list of leading money winners: paste the Google Sheet's full link here.
+// While it is empty, the app shows no link to it.
+export const MONEY_LIST_URL = '';
+
 export const HONOURS = {
  "bramshaw": [
   [

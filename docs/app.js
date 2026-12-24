@@ -4,7 +4,7 @@ import { newHandicap, extraRule, formatHandicap } from './handicap.js';
 import { TEAM_GAMES, DEFAULT_GAME, teamGame, teamScore, ghostCard } from './teamgames.js';
 import { PAYSHEET, TEAM_PRIZE, paysheet, sharePrizes, splitMoney, playSkins, randomHole, holesLeft, canDraw, shuffledHoles, SKINS_ALLOWANCES, skinsAllowance, skinsHoles } from './winnings.js';
 import { buildWriteUp, holeScore, mergeWords } from './writeup.js';
-import { HONOURS, REPORTS, RYDER_STATS_SHEET, RYDER_CUP, SUMMER_TOURS, GALLERY, SPREADSHEETS, sheet, drive } from './archive.js';
+import { HONOURS, REPORTS, RYDER_STATS_SHEET, RYDER_CUP, SUMMER_TOURS, GALLERY, SPREADSHEETS, MONEY_LIST_URL, sheet, drive } from './archive.js';
 import { CALENDAR } from './calendar.js';
 
 const db = createClient(SUPABASE_URL, SUPABASE_ANON_KEY);
@@ -826,7 +826,7 @@ async function historyPage(date) {
           .map(([t, rs]) => h('tr', {}, h('td', {}, t, rs.some((r) => r.team_win) ? ' 🏆' : ''), h('td', {}, rs.map((r) => r.player).join(', ')), h('td', { class: 'num' }, rs.reduce((n, r) => n + r.total, 0))))))] : null);
   }
   sel.addEventListener('change', render);
-  show(h('h1', {}, 'Results by date'),
+  show(h('h1', {}, 'Results by date'), moneyListLink(),
     h('div', { class: 'row' }, h('button', { class: 'ghost small', onclick: () => go(1) }, '‹ Older'), sel, h('button', { class: 'ghost small', onclick: () => go(-1) }, 'Newer ›')), root);
   render();
 }
@@ -1054,6 +1054,59 @@ async function seasonAppearances() {
   seed.forEach((r) => add(r.player, r.season, r.apps));
   live.forEach((r) => { const y = seasonOf(r.round_date); if (y > lastSeeded) add(r.player, y, 1); });
   return apps;
+}
+
+// ---------- leading money winners ----------
+// Same sums as the handicaps and earnings spreadsheet: net profit is money won less £3 for each round.
+// Only days with money recorded count, so rounds before 2016 and events without saved winnings are left out.
+const ENTRY_FEE = 3;
+const MIN_ROUNDS = 5; // for the £ for £ ranking
+async function moneyPage(season) {
+  loading('Leading money winners');
+  const all = await allRounds();
+  const paidDays = new Set(all.filter((r) => r.earnings).map((r) => r.round_date));
+  const rounds = all.filter((r) => paidDays.has(r.round_date));
+  const seasons = [...new Set(rounds.map((r) => seasonOf(r.round_date)))].sort((a, b) => b - a);
+  if (!seasons.length) return show(h('h1', {}, 'Leading money winners'), h('p', { class: 'muted' }, 'No winnings have been saved yet.'));
+  const meName = me.id && (await players()).find((p) => p.id === me.id)?.name;
+  const seasonSel = h('select', { 'aria-label': 'Season' }, seasons.map((y) => h('option', { value: y }, seasonLabel(y))), h('option', { value: 'all' }, `All time (since ${seasons[seasons.length - 1]})`));
+  seasonSel.value = season === 'all' || seasons.includes(Number(season)) ? season : seasons[0];
+  const rankSel = h('select', { 'aria-label': 'Rank by' }, h('option', { value: 'won' }, 'Money won'),
+    h('option', { value: 'per' }, `£ for £ (${MIN_ROUNDS}+ rounds)`), h('option', { value: 'net' }, 'Net profit'));
+  const root = h('div');
+  const signed = (n) => (n < 0 ? '-' : '') + money(Math.abs(n));
+  function render() {
+    history.replaceState(null, '', '#/money/' + seasonSel.value);
+    const sel = seasonSel.value === 'all' ? rounds : rounds.filter((r) => seasonOf(r.round_date) === Number(seasonSel.value));
+    const by = {};
+    sel.forEach((r) => { const p = (by[r.player] ||= { player: r.player, n: 0, won: 0 }); p.n += 1; p.won += r.earnings; });
+    const everyone = Object.values(by).map((p) => {
+      const won = Math.round(p.won * 100) / 100;
+      return { ...p, won, per: won / p.n, net: Math.round((won - ENTRY_FEE * p.n) * 100) / 100 };
+    });
+    const key = rankSel.value;
+    const list = everyone.filter((p) => (key === 'won' ? p.won > 0 : key === 'per' ? p.n >= MIN_ROUNDS : true))
+      .sort((a, b) => b[key] - a[key] || a.player.localeCompare(b.player));
+    const without = everyone.filter((p) => !p.won).length;
+    const events = new Set(sel.map((r) => r.round_date)).size;
+    const cell = (k, text) => h('td', { class: 'num' }, k === key ? h('strong', {}, text) : text);
+    let pos = 0, last = null;
+    fill(root,
+      h('p', { class: 'muted' }, `${money(everyone.reduce((n, p) => n + p.won, 0))} won over ${events} event${events === 1 ? '' : 's'}, up to ${fmtDate(sel.reduce((d, r) => (r.round_date > d ? r.round_date : d), ''))}.`),
+      list.length ? h('div', { style: 'overflow-x:auto' }, h('table', { class: 'scroll cards money' },
+        h('thead', {}, h('tr', {}, h('th', {}, 'Player'), h('th', { class: 'num' }, 'Won'), h('th', { class: 'num' }, 'Rds'), h('th', { class: 'num' }, '£ for £'), h('th', { class: 'num' }, 'Profit'))),
+        h('tbody', {}, list.map((p, i) => {
+          if (p[key] !== last) { pos = i + 1; last = p[key]; }
+          return h('tr', { class: p.player === meName ? 'me' : '' }, h('td', {}, `${pos}. `, playerLink(p.player)),
+            cell('won', money(p.won)), h('td', { class: 'num' }, p.n), cell('per', money(p.per)), cell('net', signed(p.net)));
+        })))) : h('p', {}, `Nobody has played ${MIN_ROUNDS} rounds yet this season.`),
+      key === 'won' && without ? h('p', { class: 'muted' }, `${without} other player${without === 1 ? ' has' : 's have'} played without winning any money.`) : null,
+      h('p', { class: 'muted', style: 'font-size:.85rem' }, `£ for £ is the average won per round. Net profit takes off the £${ENTRY_FEE} entry for each round.`));
+  }
+  seasonSel.addEventListener('change', render); rankSel.addEventListener('change', render);
+  show(h('h1', {}, 'Leading money winners'), h('div', { class: 'row' }, seasonSel, rankSel),
+    MONEY_LIST_URL ? h('p', {}, ext(MONEY_LIST_URL, 'Money winners spreadsheet')) : null, root);
+  render();
 }
 
 async function appearancesPage() {
@@ -1876,6 +1929,7 @@ async function winningsPage(id, print = false) {
         winnings: { team: r.team, prize: r.prize, pos: r.pos || null, skins: r.skins.amount, skin_holes: r.skins.holes, other: r.other } }));
       await q(db.from('results').upsert(out, { onConflict: 'event_id,player_id' }));
       savedMoney = Object.fromEntries(rows.map((r) => [r.pid, r.total]));
+      roundsCache = null; // so the money list and results pick up the new winnings
       toast('Winnings saved'); render();
     } catch (e) { fail(needsWinningsSql(e)); }
   }
@@ -2198,6 +2252,8 @@ async function writeUpPage(id) {
 
 // ---------- Hall of Fame and club history (moved from the old Google Site) ----------
 const ext = (href, text) => h('a', { href, target: '_blank', rel: 'noopener' }, text);
+const moneyListLink = () => h('p', {}, '💷 ', h('a', { href: '#/money' }, 'Leading money winners'),
+  MONEY_LIST_URL ? [' · ', ext(MONEY_LIST_URL, 'Money winners spreadsheet')] : null);
 function writeUp(text) {
   return text.split(/\n\s*\n/).map((para) => h('p', {}, para.split('\n').flatMap((line, i) => [
     i ? h('br') : null,
@@ -2239,6 +2295,7 @@ function clubPage(tab = 'honours', item) {
   } else {
     body = [h('div', { class: 'card' }, h('h2', {}, 'Season reports'), REPORTS.map((r) => h('p', {}, ext(drive(r.file), r.title)))),
       honourTable("Road to 'Bramshaw' champions", HONOURS.bramshaw),
+      moneyListLink(),
       honourTable('Leading money winners', HONOURS.money),
       honourTable('Summer Tour winners', HONOURS.summer, true)];
   }
@@ -2348,6 +2405,7 @@ async function route() {
     else if (parts[0] === 'partners') await partnersPage();
     else if (parts[0] === 'handicaps') await handicapsPage();
     else if (parts[0] === 'stats') await statsPage(parts[1] ? decodeURIComponent(parts[1]) : null);
+    else if (parts[0] === 'money') await moneyPage(parts[1]);
     else if (parts[0] === 'appearances') await appearancesPage();
     else if (parts[0] === 'history') await historyPage(parts[1]);
     else if (parts[0] === 'holes') await holesPage(parts[1] || 'best');
