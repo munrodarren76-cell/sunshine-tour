@@ -236,18 +236,37 @@ function eventPhotos(ev) {
         h('figcaption', {}, p.caption)))));
 }
 
-async function eventPage(id, tab = 'signup', playerId = null) {
+// The write-up the organiser has shown to players, once the event is final. It is a copy kept with
+// the event's other messages to players (events.sendout), so changing the draft doesn't change it.
+const playersReport = (ev) => (ev.status === 'final' && !resultsHidden(ev) && ev.sendout?.report) || '';
+function reportView(text, root) {
+  fill(root, h('div', { class: 'card writeup' }, text.trim().split(/\n\s*\n/).map((para, i) => {
+    // The headline and each section's title ("Team Game", "Skins"…) stand out from the text.
+    const [first, ...rest] = para.split('\n');
+    if (!i && !rest.length && first.length <= 80) return h('h2', {}, first);
+    if (i && rest.length && first.length <= 40 && !/[.:!?]$/.test(first)) return [h('h3', {}, first), writeUp(rest.join('\n'))];
+    return writeUp(para);
+  }).flat(Infinity)));
+}
+
+async function eventPage(id, tab = null, playerId = null) {
   const ev = (await q(db.from('events').select('*').eq('id', id)))[0];
   if (!ev) return show(h('p', {}, 'Event not found.'));
+  // A finished event opens on its report, or on the results until there is one.
+  const report = playersReport(ev);
+  if (!tab || (tab === 'report' && !report)) tab = report ? 'report' : ev.status === 'final' ? 'results' : 'signup';
   const tabList = [['signup', 'Sign up'], ['score', 'Enter score'], ['results', 'Results']];
+  if (report) tabList.unshift(['report', 'Report']);
   if (DIVISION_DATES.includes(ev.event_date)) tabList.push(['divisions', 'Divisions']);
   if (SPOT_PRIZES[ev.event_date]) tabList.push(['prizes', 'Spot prizes']);
   const tabs = h('div', { class: 'tabs' },
     tabList.map(([k, label]) =>
       h('a', { href: `#/e/${id}/${k}`, class: k === tab ? 'on' : '' }, label)));
-  const head = [h('h1', {}, ev.title || 'Sunshine Tour'), h('div', { class: 'muted' }, `${fmtDate(ev.event_date)} · ${ev.course}`), eventPhotos(ev), ev.notes ? h('p', {}, ev.notes) : null, tabs];
+  const title = [h('h1', {}, ev.title || 'Sunshine Tour'), h('div', { class: 'muted' }, `${fmtDate(ev.event_date)} · ${ev.course}`)];
   const body = h('div');
-  show(head, body);
+  // The report comes straight after the title, with any photos below it.
+  if (tab === 'report') { show(title, tabs, body, eventPhotos(ev)); return reportView(report, body); }
+  show(title, eventPhotos(ev), ev.notes ? h('p', {}, ev.notes) : null, tabs, body);
   if (tab === 'signup') return signupView(ev, body);
   if (tab === 'score') return scoreView(ev, body, playerId);
   if (tab === 'divisions' && DIVISION_DATES.includes(ev.event_date)) return divisionsView(ev, body);
@@ -1572,7 +1591,11 @@ async function adminEvent(id) {
   introBox.value = so.intro;
   const noteBox = h('input', { placeholder: 'e.g. Declare in 9\'s', style: 'width:100%', value: so.game_note });
   const paceBox = h('input', { type: 'checkbox', checked: so.pace });
-  const keepSendout = async () => { await saveEvent({ sendout: { ...so } }); };
+  const keepSendout = async () => {
+    // The players' report is kept here too and is changed on the write-up page, so take the latest.
+    try { so.report = (await q(db.from('events').select('sendout').eq('id', id)))[0]?.sendout?.report; } catch (e) { return fail(needsSendoutSql(e)); }
+    await saveEvent({ sendout: { ...so } });
+  };
   introBox.addEventListener('input', () => { so.intro = introBox.value; renderSendout(); });
   noteBox.addEventListener('input', () => { so.game_note = noteBox.value; renderSendout(); });
   introBox.addEventListener('change', keepSendout); noteBox.addEventListener('change', keepSendout);
@@ -2253,7 +2276,7 @@ async function writeUpPage(id) {
   } }, '🎲 Different wording');
   const out = h('textarea', { rows: 24, style: 'width:100%;font-family:inherit' });
   const handNote = h('p', { class: 'flag' }, 'You\'ve changed this draft by hand, so it stays as you left it. New words in the boxes above and new results won\'t go in unless you press Rebuild, which replaces your changes.');
-  out.addEventListener('input', () => { changed('draft', out.value); handNote.hidden = !saved.draft; });
+  out.addEventListener('input', () => { changed('draft', out.value); handNote.hidden = !saved.draft; showReportBox(); });
   // Puts the latest words on the page, leaving alone any box that already matches.
   function showWords() {
     for (const x of f) { const v = saved[x.k] ?? x.value; if (x.el.value !== v) x.el.value = v; }
@@ -2277,7 +2300,7 @@ async function writeUpPage(id) {
   }
   function build() {
     handNote.hidden = !saved.draft;
-    if (saved.draft) { if (out.value !== saved.draft) out.value = saved.draft; return; }
+    if (saved.draft) { if (out.value !== saved.draft) out.value = saved.draft; return showReportBox(); }
     out.value = buildWriteUp({
       style: saved.style || 'lively', seed: `${id}-${saved.seed || 0}`,
       headline: val('headline'), intro: val('intro'), teamNotes: val('teamNotes'), otherPrizes: val('otherPrizes'), outro: val('outro'), link: val('link'),
@@ -2288,6 +2311,7 @@ async function writeUpPage(id) {
       skins: { ...skins, scoreFor, name },
       changes,
     });
+    showReportBox();
   }
   async function copy() {
     try { await navigator.clipboard.writeText(out.value); toast('Write-up copied'); }
@@ -2296,6 +2320,39 @@ async function writeUpPage(id) {
   async function share() {
     if (navigator.share) { try { await navigator.share({ text: out.value }); return; } catch (e) { if (e.name === 'AbortError') return; } }
     copy();
+  }
+  // Showing the write-up to players: they get a copy of the draft as it is when the button is pressed.
+  const reportBox = h('div', { class: 'card' });
+  async function setReport(text) {
+    try {
+      const [now] = await q(db.from('events').select('*').eq('id', id));
+      if (text && (now.status !== 'final' || resultsHidden(now))) { Object.assign(ev, now); showReportBox(); return toast('Finalise the event and reveal the results first'); }
+      const sendout = { ...(now.sendout || {}) };
+      if (text) sendout.report = text; else delete sendout.report;
+      const done = await q(db.from('events').update({ sendout }).eq('id', id).select('id'));
+      if (!done.length) throw new Error('Not saved. Log in as the organiser and try again.');
+      Object.assign(ev, now, { sendout });
+      showReportBox(); toast(text ? 'Players now see this report first' : 'Report taken down');
+    } catch (e) { fail(e); }
+  }
+  function showReport() {
+    const text = out.value.trim();
+    if (!text) return toast('The draft is empty');
+    if (/\[[^\]]+\]/.test(text) && !confirm('There are still words in [square brackets] to fill in. Show it to players anyway?')) return;
+    setReport(text);
+  }
+  function showReportBox() {
+    const live = ev.sendout?.report; const ready = ev.status === 'final' && !resultsHidden(ev);
+    const same = live === out.value.trim();
+    fill(reportBox, h('h2', { style: 'margin-top:0' }, '📣 Report for players'),
+      h('p', {}, !ready ? 'Once the event is final and its results are showing, you can put this write-up on the event page for players.'
+        : !live ? 'Players can\'t see this write-up yet. Press the button and it\'s the first thing they see when they open the event.'
+          : same ? '✓ Players see this write-up first when they open the event.'
+            : 'Players see the report you showed them earlier. The draft above is different: press Update to show them this one.'),
+      h('div', { class: 'row' },
+        ready && !same ? h('button', { onclick: showReport }, live ? 'Update players\' report' : 'Show to players') : null,
+        ready && live ? h('a', { class: 'btn ghost', href: `#/e/${id}` }, 'See it as a player') : null,
+        live ? h('button', { class: 'ghost', onclick: () => { if (confirm('Take the report off the event page?')) setReport(''); } }, 'Take it down') : null));
   }
   const warnings = [
     ev.status !== 'final' ? 'Handicap changes appear once you press "Finalise and update handicaps" on the event page.' : null,
@@ -2314,7 +2371,8 @@ async function writeUpPage(id) {
     h('div', { class: 'row spread' }, h('h2', {}, 'Draft'), h('div', { class: 'row' }, h('span', {}, 'Style:'), styleSel, reword)),
     handNote, out,
     h('div', { class: 'row', style: 'margin-top:10px' }, h('button', { onclick: copy }, '📋 Copy'), h('button', { class: 'ghost', onclick: share }, 'Share'),
-      h('button', { class: 'ghost', onclick: rebuild }, '↻ Rebuild from results')));
+      h('button', { class: 'ghost', onclick: rebuild }, '↻ Rebuild from results')),
+    reportBox);
   build();
   // Fetch the latest on opening, on coming back to the page and on reconnecting; save on leaving it.
   const resync = () => {
@@ -2476,7 +2534,7 @@ async function adminCalendar() {
 async function route() {
   const parts = location.hash.replace(/^#\/?/, '').split('/');
   try {
-    if (parts[0] === 'e' && parts[1]) await eventPage(Number(parts[1]), parts[2] || 'signup', parts[3] ? Number(parts[3]) : null);
+    if (parts[0] === 'e' && parts[1]) await eventPage(Number(parts[1]), parts[2] || null, parts[3] ? Number(parts[3]) : null);
     else if (parts[0] === 'partners') await partnersPage();
     else if (parts[0] === 'handicaps') await handicapsPage();
     else if (parts[0] === 'stats') await statsPage(parts[1] ? decodeURIComponent(parts[1]) : null);
