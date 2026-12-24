@@ -2016,12 +2016,22 @@ async function writeUpPage(id) {
     field_('link', 'Website link', site, 0, site),
   ];
   const val = (k) => f.find((x) => x.k === k).el.value;
+  // Wording: lively (default) or the plain facts, and which of the lively wordings to use.
+  const styleSel = h('select', {}, [['lively', 'Lively'], ['plain', 'Plain facts']].map(([v, t]) => h('option', { value: v }, t)));
+  styleSel.value = saved.style || 'lively';
+  styleSel.addEventListener('change', () => { changed('style', styleSel.value); build(); });
+  const reword = h('button', { class: 'ghost small', onclick: () => {
+    if (saved.draft && !confirm('Replace the changes you made in the draft with new wording?')) return;
+    if (saved.draft) changed('draft', '');
+    changed('seed', String((Number(saved.seed) || 0) + 1)); build();
+  } }, '🎲 Different wording');
   const out = h('textarea', { rows: 24, style: 'width:100%;font-family:inherit' });
   const handNote = h('p', { class: 'flag' }, 'You\'ve changed this draft by hand, so it stays as you left it. New words in the boxes above and new results won\'t go in unless you press Rebuild, which replaces your changes.');
   out.addEventListener('input', () => { changed('draft', out.value); handNote.hidden = !saved.draft; });
   // Puts the latest words on the page, leaving alone any box that already matches.
   function showWords() {
     for (const x of f) { const v = saved[x.k] ?? x.value; if (x.el.value !== v) x.el.value = v; }
+    styleSel.value = saved.style || 'lively';
     build();
   }
   // Boxes changed on two devices: the shared words are in the box, this device's are offered here.
@@ -2043,6 +2053,7 @@ async function writeUpPage(id) {
     handNote.hidden = !saved.draft;
     if (saved.draft) { if (out.value !== saved.draft) out.value = saved.draft; return; }
     out.value = buildWriteUp({
+      style: saved.style || 'lively', seed: `${id}-${saved.seed || 0}`,
       headline: val('headline'), intro: val('intro'), teamNotes: val('teamNotes'), otherPrizes: val('otherPrizes'), outro: val('outro'), link: val('link'),
       skinsTitle: val('skinsTitle') || 'Skins',
       field, course: ev.course, title: ev.title,
@@ -2074,7 +2085,7 @@ async function writeUpPage(id) {
     h('p', { class: 'muted' }, 'The results, skins and handicap changes are filled in for you. Add your own words below; the draft updates as you type. Anything in [square brackets] is still to fill in. You can also edit the draft directly before copying.'),
     status, clashBox,
     h('div', { class: 'card writeup-form' }, f.map((x) => x.box)),
-    h('h2', {}, 'Draft'),
+    h('div', { class: 'row spread' }, h('h2', {}, 'Draft'), h('div', { class: 'row' }, h('span', {}, 'Style:'), styleSel, reword)),
     handNote, out,
     h('div', { class: 'row', style: 'margin-top:10px' }, h('button', { onclick: copy }, '📋 Copy'), h('button', { class: 'ghost', onclick: share }, 'Share'),
       h('button', { class: 'ghost', onclick: rebuild }, '↻ Rebuild from results')));
