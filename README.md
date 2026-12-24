@@ -72,6 +72,10 @@ alter table events add column if not exists ntp jsonb not null default '{}';
 alter table scores add column if not exists pin jsonb;
 ```
 
+## Spot prizes (31 Dec 2026)
+
+Events listed in `SPOT_PRIZES` in `docs/app.js` get a Spot prizes tab and a line about the prizes on the sign-up page and in the night-before email and WhatsApp. For 31 Dec (Bert's prizes) that's nearest the pin in two on holes 1, 6, 10, 14 and 18, and longest drive on hole 15. Players enter their distance from the pin with their score, and the nearest on each hole wins. The organiser picks the longest drive on that tab when logged in, and can change any other winner there. A player can win more than one, but must stay for the presentation to win: if a winner has left, the organiser picks the next nearest. The winners also start off the "Other prizes" box in the write-up. It uses the same two database columns as the divisions prizes, so there is nothing new to run.
+
 ## Night-before email and WhatsApp
 
 On the organiser's event page, open "📣 Night-before email and WhatsApp". Pick the week's skins allowance (full shot allowance, a maximum of one shot a hole, or no shots for gross skins), and if you like add your own opening line and anything extra about the team game (such as "Declare in 9's"). The rest fills itself in: how many are playing and in what size groups, the team game and its rules, the skins line, the score link, a reminder to keep up the pace, and the start list.
