@@ -149,3 +149,4 @@ textarea { font:inherit; padding:8px 10px; border:1px solid var(--line); border-
 .season { margin:10px 0; }
 .season summary { cursor:pointer; padding:10px 14px; background:#fff; border:1px solid var(--line); border-radius:12px; font-weight:700; }
 .season summary .muted { font-weight:400; }
+.nick { display:block; width:100%; max-width:180px; margin-top:4px; }

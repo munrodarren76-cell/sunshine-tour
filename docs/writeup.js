@@ -11,6 +11,23 @@ export function displayName(name) {
   return first ? `${first} ${surname}` : surname;
 }
 
+// While the write-up is being put together, a name that may become a nickname is held as the
+// official name between two marker characters. useNicknames then turns each one into words.
+const tag = (name) => `\uE000${name || '?'}\uE001`;
+
+// mode: 'few' (each player's nickname once, at their last mention, so the official name comes
+// first), 'all' (every mention) or 'none'. nicknames: { official name: nickname }.
+function useNicknames(text, nicknames = {}, mode = 'few') {
+  const tags = /\uE000([^\uE001]*)\uE001/g;
+  const left = {};
+  for (const [, name] of text.matchAll(tags)) left[name] = (left[name] || 0) + 1;
+  return text.replace(tags, (_, name) => {
+    left[name]--;
+    const nick = nicknames[name]?.trim();
+    return nick && (mode === 'all' || (mode === 'few' && !left[name])) ? nick : displayName(name);
+  });
+}
+
 // The whole-number handicap players play off, rounding .5 up as the society does.
 const whole = (x) => Math.floor(Number(x) + 0.5);
 const showWhole = (x) => (whole(x) < 0 ? `+${-whole(x)}` : String(whole(x)));
@@ -43,7 +60,7 @@ function leaderboard(scores, places) {
   for (let i = 0; i < sorted.length && i < places;) {
     let j = i;
     while (j < sorted.length && sorted[j].total === sorted[i].total) j++;
-    out.push({ pos: i + 1, joint: j - i > 1, total: sorted[i].total, names: sorted.slice(i, j).map((s) => displayName(s.name)) });
+    out.push({ pos: i + 1, joint: j - i > 1, total: sorted[i].total, names: sorted.slice(i, j).map((s) => tag(s.name)) });
     i = j;
   }
   return out;
@@ -52,7 +69,7 @@ function leaderboard(scores, places) {
 function teamPara({ game, teams }) {
   if (!teams?.length) return `[Team game: ${game?.name || 'no team scores yet'}]`;
   const [first, second] = teams;
-  const who = (t) => listAnd(t.names.map(displayName));
+  const who = (t) => listAnd(t.names.map(tag));
   const winners = teams.filter((t) => t.won);
   const top = winners.length ? winners : teams.filter((t) => t.total === first.total);
   const lines = [`This week's team game was ${game.name}.`];
@@ -102,13 +119,13 @@ function skinsPara({ draws = [], carry = 0, scoreFor = () => null, name = (x) =>
     const how = sc ? `${/^[aeiou]/.test(sc) ? 'an' : 'a'} ${sc} on the ${ordinal(d.hole)}` : `the ${ordinal(d.hole)}`;
     const extra = d.pot - d.value;
     const money = extra > 0 ? (d.value ? `£${d.value}, plus the £${extra} rollover,` : `the £${extra} rollover`) : `£${d.pot}`;
-    const who = displayName(name(d.winner));
+    const who = tag(name(d.winner));
     lines.push(lines.length === 0 ? `${who} got us started with ${money} for ${how}.` : `${who} took ${money} for ${how}.`);
   }
   const multi = {};
   for (const d of wins) multi[d.winner] = (multi[d.winner] || 0) + d.pot;
   const big = Object.entries(multi).sort((a, b) => b[1] - a[1])[0];
-  if (wins.length > 2) lines.push(`Biggest winner on the night was ${displayName(name(Number(big[0])))} with £${big[1]}.`);
+  if (wins.length > 2) lines.push(`Biggest winner on the night was ${tag(name(Number(big[0])))} with £${big[1]}.`);
   if (carry > 0) lines.push(`£${carry} is still to be won.`);
   return lines.join('\n');
 }
@@ -116,8 +133,8 @@ function skinsPara({ draws = [], carry = 0, scoreFor = () => null, name = (x) =>
 // A division on a divisions day: places 1st to 4th, the booby prize and nearest the pins.
 function divisionPara(v) {
   const lines = [individualPara(v.scores, 4)];
-  if (v.booby?.length) lines.push(`The booby prize went to ${listAnd(v.booby.map(displayName))}.`);
-  if (v.pins?.length) lines.push(`Nearest the pin: ${v.pins.map((x) => `${displayName(x.name)} on the ${ordinal(x.hole)}`).join(', ')}.`);
+  if (v.booby?.length) lines.push(`The booby prize went to ${listAnd(v.booby.map(tag))}.`);
+  if (v.pins?.length) lines.push(`Nearest the pin: ${v.pins.map((x) => `${tag(x.name)} on the ${ordinal(x.hole)}`).join(', ')}.`);
   return lines.join(' ');
 }
 
@@ -137,7 +154,8 @@ function handicapPara(changes) {
 // d: { style, seed, headline, field, otherPrizes, course, title, intro, teamNotes, outro, link, headings, skinsTitle,
 //      team: { game, teams: [{ names, total, won }] }, scores: [{ name, total }], places,
 //      divisions (divisions days only): [{ title, scores, booby: [names], pins: [{ hole, name }] }],
-//      skins: { draws, carry, scoreFor(pid, hole), name(pid) }, changes: [{ name, prev, next }] }
+//      skins: { draws, carry, scoreFor(pid, hole), name(pid) }, changes: [{ name, prev, next }],
+//      nicknames: { official name: nickname }, nicknameMode: 'few' (the default), 'all' or 'none' }
 
 // ---------- the lively style ----------
 // Same facts and order, fewer numbers, more fun. Each line has a few wordings; which one is used
@@ -166,7 +184,7 @@ function livelyOpener(d, pick) {
 
 function livelyTeam({ game, teams }, pick) {
   if (!teams?.length) return `[Team game: ${game?.name || 'no team scores yet'}]`;
-  const who = (t) => listAnd(t.names.map(displayName));
+  const who = (t) => listAnd(t.names.map(tag));
   const [first] = teams;
   const winners = teams.filter((t) => t.won);
   const top = winners.length ? winners : teams.filter((t) => t.total === first.total);
@@ -231,9 +249,9 @@ function livelyIndividual(scores, places, pick, cuts = new Set()) {
 
 function livelyDivision(v, pick, cuts) {
   const lines = [livelyIndividual(v.scores, 4, (k, o) => pick(`${v.title}${k}`, o), cuts)];
-  if (v.booby?.length) lines.push(pick(`${v.title}booby`, [`The booby prize, and our sympathy, goes to ${listAnd(v.booby.map(displayName))}.`,
-    `${listAnd(v.booby.map(displayName))} collected the booby prize, which is at least a prize.`]));
-  if (v.pins?.length) lines.push(`Nearest the pins: ${v.pins.map((x) => `${displayName(x.name)} (${ordinal(x.hole)})`).join(', ')}.`);
+  if (v.booby?.length) lines.push(pick(`${v.title}booby`, [`The booby prize, and our sympathy, goes to ${listAnd(v.booby.map(tag))}.`,
+    `${listAnd(v.booby.map(tag))} collected the booby prize, which is at least a prize.`]));
+  if (v.pins?.length) lines.push(`Nearest the pins: ${v.pins.map((x) => `${tag(x.name)} (${ordinal(x.hole)})`).join(', ')}.`);
   return lines.join(' ');
 }
 
@@ -245,7 +263,7 @@ function livelySkins({ draws = [], carry = 0, scoreFor = () => null, name = (x) 
   let shared = 0, rolls = 0, plain = 0;
   draws.forEach((d, i) => {
     if (!d.winner) { shared++; return; }
-    const W = displayName(name(d.winner));
+    const W = tag(name(d.winner));
     const sc = scoreFor(d.winner, d.hole);
     const how = sc ? `${an(sc)} on the ${ordinal(d.hole)}` : `the ${ordinal(d.hole)}`;
     const k = `s${i}`;
@@ -261,7 +279,7 @@ function livelySkins({ draws = [], carry = 0, scoreFor = () => null, name = (x) 
   const tally = {};
   for (const d of wins) (tally[d.winner] ||= { amount: 0, count: 0 }), tally[d.winner].amount += d.pot, tally[d.winner].count++;
   const [bigId, big] = Object.entries(tally).sort((a, b) => b[1].amount - a[1].amount)[0];
-  const B = displayName(name(Number(bigId)));
+  const B = tag(name(Number(bigId)));
   if (wins.length > 1 && big.amount >= 10) lines.push(pick('sbig', [`${B} goes home £${big.amount} richer${big.count > 1 ? ` from ${inWords(big.count)} skins` : ''}. First round's on ${B}.`,
     `Biggest winner: ${B} with £${big.amount}. Drinks are on ${B}.`]));
   else if (wins.length > 1 && big.count > 1) lines.push(`${B} won ${inWords(big.count)} skins for £${big.amount}. Greedy.`);
@@ -288,7 +306,7 @@ function livelyHandicaps(changes, pick) {
 function livelyWriteUp(d) {
   const pick = picker(`${d.seed ?? ''}`);
   const head = (emoji, text) => (d.headings === false ? '' : `${emoji} ${text}\n`);
-  const cuts = new Set((d.changes || []).filter((c) => c.prev != null && c.next != null && whole(c.next) < whole(c.prev)).map((c) => displayName(c.name)));
+  const cuts = new Set((d.changes || []).filter((c) => c.prev != null && c.next != null && whole(c.next) < whole(c.prev)).map((c) => tag(c.name)));
   return [
     d.headline?.trim() || null,
     `${livelyOpener(d, pick)}\n${d.intro?.trim() || '[Weather, funny moments and this week\'s theme]'}`,
@@ -305,8 +323,12 @@ function livelyWriteUp(d) {
 }
 
 // d.style: 'lively' (the default) or 'plain', the original straight-facts wording.
+// The handicap changes always use official names.
 export function buildWriteUp(d) {
-  if (d.style !== 'plain') return livelyWriteUp(d);
+  return useNicknames(d.style === 'plain' ? plainWriteUp(d) : livelyWriteUp(d), d.nicknames, d.nicknameMode);
+}
+
+function plainWriteUp(d) {
   const head = (text) => (d.headings === false ? '' : `${text}\n`);
   const opener = `${d.field} Tourists took on ${d.course}${d.title ? ` for the ${d.title}` : ''}.`;
   const parts = [
