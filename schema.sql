@@ -121,6 +121,9 @@ end $$;
 drop trigger if exists score_total on scores;
 create trigger score_total before insert or update on scores for each row execute function set_total();
 
+-- A nickname for the write-ups only. Everything else uses the official name.
+alter table players add column if not exists nickname text;
+
 alter table events add column if not exists groups_10 int not null default 0;
 alter table events add column if not exists first_tee_10 text;
 -- Weekly team game (see docs/teamgames.js for the list).

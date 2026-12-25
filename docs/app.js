@@ -2151,14 +2151,30 @@ async function adminPlayers() {
     if (!name.value.trim()) return;
     try { await q(db.from('players').insert({ name: name.value.trim(), handicap: Number(hc.value) })); toast('Player added'); route(); } catch (e) { fail(e); }
   }
+  // Nicknames are only for the write-ups. The column comes from nicknames.sql.
+  const nicksOn = plist.some((p) => 'nickname' in p);
+  async function saveNick(p, el) {
+    const nickname = el.value.trim() || null;
+    try {
+      const done = await q(db.from('players').update({ nickname }).eq('id', p.id).select('id'));
+      if (!done.length) throw new Error('Not saved. Log in as the organiser and try again.');
+      p.nickname = nickname;
+      const twin = nickname && plist.find((x) => x !== p && x.nickname?.toLowerCase() === nickname.toLowerCase());
+      toast(twin ? `Saved, but ${twin.name} has the same nickname` : nickname ? `${p.name} is now "${nickname}" in write-ups` : `${p.name}'s nickname removed`);
+    } catch (e) { fail(e); }
+  }
   show(h('a', { href: '#/admin' }, '← Organiser'), h('h1', {}, 'Players'),
     h('div', { class: 'card row' }, name, hc, h('button', { onclick: add }, 'Add player')),
+    nicksOn ? h('p', { class: 'muted' }, 'Add a nickname to use it in the write-ups. Scores, results and handicaps always use the official name.')
+      : h('p', { class: 'flag' }, 'To add nicknames for the write-ups, run nicknames.sql once in Supabase > SQL Editor.'),
     h('table', {}, h('tbody', {}, plist.map((p) => {
       const inp = h('input', { type: 'number', step: '0.1', value: p.handicap, style: 'width:6em' });
       const act = h('input', { type: 'checkbox', checked: p.active });
       const save = async () => { try { await q(db.from('players').update({ handicap: Number(inp.value), active: act.checked }).eq('id', p.id)); toast(`${p.name} saved`); } catch (e) { fail(e); } };
       inp.addEventListener('change', save); act.addEventListener('change', save);
-      return h('tr', {}, h('td', {}, p.name), h('td', {}, inp), h('td', {}, h('label', { style: 'margin:0' }, act, ' active')));
+      const nick = nicksOn ? h('input', { class: 'nick', placeholder: 'Nickname', 'aria-label': `Nickname for ${p.name}`, value: p.nickname }) : null;
+      nick?.addEventListener('change', () => saveNick(p, nick));
+      return h('tr', {}, h('td', {}, p.name, nick), h('td', {}, inp), h('td', {}, h('label', { style: 'margin:0' }, act, ' active')));
     }))));
 }
 
@@ -2285,6 +2301,11 @@ async function writeUpPage(id) {
   const styleSel = h('select', {}, [['lively', 'Lively'], ['plain', 'Plain facts']].map(([v, t]) => h('option', { value: v }, t)));
   styleSel.value = saved.style || 'lively';
   styleSel.addEventListener('change', () => { changed('style', styleSel.value); build(); });
+  // Nicknames: each player's once (default), every time, or not at all. Set on the Players page.
+  const nicknames = Object.fromEntries(plist.filter((p) => p.nickname).map((p) => [p.name, p.nickname]));
+  const nickSel = h('select', { 'aria-label': 'Nicknames' }, [['few', 'A few'], ['all', 'Every time'], ['none', 'None']].map(([v, t]) => h('option', { value: v }, t)));
+  nickSel.value = saved.nicknames || 'few';
+  nickSel.addEventListener('change', () => { changed('nicknames', nickSel.value); build(); });
   const reword = h('button', { class: 'ghost small', onclick: () => {
     if (saved.draft && !confirm('Replace the changes you made in the draft with new wording?')) return;
     if (saved.draft) changed('draft', '');
@@ -2297,6 +2318,7 @@ async function writeUpPage(id) {
   function showWords() {
     for (const x of f) { const v = saved[x.k] ?? x.value; if (x.el.value !== v) x.el.value = v; }
     styleSel.value = saved.style || 'lively';
+    nickSel.value = saved.nicknames || 'few';
     build();
   }
   // Boxes changed on two devices: the shared words are in the box, this device's are offered here.
@@ -2319,6 +2341,7 @@ async function writeUpPage(id) {
     if (saved.draft) { if (out.value !== saved.draft) out.value = saved.draft; return showReportBox(); }
     out.value = buildWriteUp({
       style: saved.style || 'lively', seed: `${id}-${saved.seed || 0}`,
+      nicknames, nicknameMode: saved.nicknames || 'few',
       headline: val('headline'), intro: val('intro'), teamNotes: val('teamNotes'), otherPrizes: val('otherPrizes'), outro: val('outro'), link: val('link'),
       skinsTitle: val('skinsTitle') || 'Skins',
       field, course: ev.course, title: ev.title,
@@ -2385,6 +2408,7 @@ async function writeUpPage(id) {
     status, clashBox,
     h('div', { class: 'card writeup-form' }, f.map((x) => x.box)),
     h('div', { class: 'row spread' }, h('h2', {}, 'Draft'), h('div', { class: 'row' }, h('span', {}, 'Style:'), styleSel, reword)),
+    h('div', { class: 'row', style: 'margin-bottom:10px' }, h('span', {}, 'Nicknames:'), nickSel, h('a', { href: '#/admin/players' }, 'Add or change nicknames')),
     handNote, out,
     h('div', { class: 'row', style: 'margin-top:10px' }, h('button', { onclick: copy }, '📋 Copy'), h('button', { class: 'ghost', onclick: share }, 'Share'),
       h('button', { class: 'ghost', onclick: rebuild }, '↻ Rebuild from results')),

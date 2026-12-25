@@ -99,6 +99,12 @@ Once the event is final, press "Show to players" under the draft and the write-u
 
 To switch the sharing on, run `writeup.sql` once in Supabase > SQL Editor. Until then the write-up is kept only on the device you type it on.
 
+### Nicknames
+
+On Organiser > Players, type a nickname under a player's official name. It is used only in the write-ups; scores, results, handicaps and the spreadsheets keep the official name. On the write-up page, Nicknames is set to "A few" (each player's nickname appears once, at their last mention), and can be changed to "Every time" or "None". The handicap changes always use official names.
+
+To switch this on, run `nicknames.sql` once in Supabase > SQL Editor.
+
 ## Hiding results until the reveal
 
 On the organiser's event page, "🤫 Hide results from players" keeps that event's leaderboard secret. Players can still send and correct their scores, and the Results and Divisions tabs show "Results are under wraps" with a count of scores in, but nobody except the logged-in organiser can see any points. The hidden scores also stay out of Results by date, Player history and Course stats. Press "🎉 Reveal results" when you're ready and everyone can see them straight away. You can finalise while results are hidden; they stay hidden until you reveal them.
