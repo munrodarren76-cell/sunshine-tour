@@ -9,6 +9,10 @@ Sign-up by tee time, hole-by-hole score entry, live results, playing partners an
 
 Handicap rules live in `docs/handicap.js` and match the 2026 workbook.
 
+## Front page
+
+The front page has four buttons: Events & sign-up, Enter score, Results and How to Use the New Web App. "Enter score" goes straight to the card of the event just played; it stops doing so once that event is final. The last one opens the players' guide, a PDF in `docs/files/how-to-guide.pdf`. Its source is in `guide/`, with a note on how to update it.
+
 ## Home screen icon
 
 The Sunshine Tour badge shows when a player adds the app to their home screen. The pictures are in `docs/img/icons/`: `apple-touch-icon.png` is for iPhone and iPad, and `docs/manifest.webmanifest` lists the ones for Android. A phone may keep the icon it had when the app was added, so to see a new one, delete the old icon and add the app again.
