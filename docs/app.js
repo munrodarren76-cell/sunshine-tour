@@ -184,8 +184,7 @@ async function partnerCounts(season, excludeEventId) {
 
 // ---------- pages ----------
 // What players see first: a welcome, the four things they use most, then the photo from the old
-// website's front page. The guide is a PDF; guide/README.md says how to update it.
-const GUIDE = 'files/how-to-guide.pdf';
+// website's front page.
 function welcomePage() {
   const [year, name] = HONOURS.money?.[0] || [];
   const tab = (icon, label, about, attrs) => h('a', { class: 'home-tab', ...attrs },
@@ -196,9 +195,40 @@ function welcomePage() {
       tab('📅', 'Events & sign-up', 'Book your tee time', { href: '#/events' }),
       tab('✏️', 'Enter score', 'Send in your card', { href: '#/score' }),
       tab('🏆', 'Results', 'See who won', { href: '#/history' }),
-      tab('📖', 'How to Use the New Web App', 'A quick guide', { href: GUIDE, target: '_blank', rel: 'noopener' })),
+      tab('📖', 'How to Use the New Web App', 'A quick guide', { href: '#/guide' })),
     h('img', { src: 'img/welcome.jpg', alt: name ? `${name}, ${year} leading money winner` : 'Sunshine Tour presentation' }),
     name ? h('p', { class: 'caption' }, `${year} Leading Money Winner: ${name}`) : null));
+}
+
+// The app's own PDFs and photos are shown on pages of the app, never opened by themselves: opened from
+// the home screen, the app has no browser buttons, so there would be no way back from them.
+let cameFromApp = false;
+window.addEventListener('hashchange', () => { cameFromApp = true; });
+const backButton = () => h('button', { class: 'ghost small', onclick: () => (cameFromApp ? history.back() : location.hash = '#/') }, '‹ Back');
+const homeScreenApp = () => navigator.standalone === true || matchMedia('(display-mode: standalone)').matches;
+
+// The how-to guide. Its words and pictures come from guide/guide.html, which the PDF is made from too.
+async function guidePage() {
+  const res = await fetch('guide/guide.html');
+  if (!res.ok) throw new Error('The guide couldn\'t be loaded.');
+  const doc = new DOMParser().parseFromString(await res.text(), 'text/html');
+  const parts = [...doc.querySelectorAll('.page')].map((page) => {
+    page.querySelectorAll('img').forEach((img) => { img.setAttribute('src', 'guide/' + img.getAttribute('src')); });
+    return h('section', { class: 'card' }, [...page.childNodes]);
+  });
+  const jump = parts.slice(1).map((part) => h('button', { class: 'ghost small', onclick: () => part.scrollIntoView({ behavior: 'smooth' }) }, part.querySelector('h2').textContent));
+  show(backButton(), h('div', { class: 'guide' }, parts[0], h('div', { class: 'row' }, jump), parts.slice(1)),
+    h('div', { class: 'row' }, h('a', { class: 'btn', href: '#/' }, 'Back to the home page'),
+      homeScreenApp() ? null : h('a', { class: 'btn ghost', href: 'files/how-to-guide.pdf', target: '_blank', rel: 'noopener' }, 'PDF to print')));
+  window.scrollTo(0, 0);
+}
+
+// One of the app's photos, full width.
+const photoLink = (src) => '#/photo/' + encodeURIComponent(src);
+function photoPage(src) {
+  if (!/^img\/[\w/-]+\.jpg$/.test(src)) { location.replace('#/'); return; }
+  show(backButton(), h('img', { src, class: 'photo', alt: 'Photo' }));
+  window.scrollTo(0, 0);
 }
 
 // "Enter score" on the front page. Goes straight to the score page of the event just played, or
@@ -273,7 +303,7 @@ function eventPhotos(ev) {
     set.title ? h('h2', {}, set.title) : null,
     h('div', { class: set.photos.length === 1 ? 'photo-row one' : 'photo-row' }, set.photos.map((p) =>
       h('figure', {},
-        h('a', { href: p.src, target: '_blank', rel: 'noopener' }, h('img', { src: p.src, alt: p.caption, loading: 'lazy' })),
+        h('a', { href: photoLink(p.src) }, h('img', { src: p.src, alt: p.caption, loading: 'lazy' })),
         h('figcaption', {}, p.caption)))));
 }
 
@@ -1273,9 +1303,16 @@ async function appearancesPage() {
 async function handicapsPage() {
   const plist = (await players(true)).filter((p) => p.active);
   show(h('h1', {}, 'Handicaps'),
-    h('p', {}, ext('files/2026-handicap-review.pdf', '2026 End of Season Handicap Review'), h('span', { class: 'muted' }, ' – where handicaps are assessed ahead of the new season.')),
+    h('p', {}, h('a', { href: '#/handicaps/review' }, '2026 End of Season Handicap Review'), h('span', { class: 'muted' }, ' – where handicaps are assessed ahead of the new season.')),
     h('table', {}, h('thead', {}, h('tr', {}, h('th', {}, 'Player'), h('th', { class: 'num' }, 'Handicap'))),
       h('tbody', {}, plist.map((p) => h('tr', { class: p.id === me.id ? 'me' : '' }, h('td', {}, p.name), h('td', { class: 'num' }, formatHandicap(p.handicap)))))));
+}
+
+// The two pages of files/2026-handicap-review.pdf as pictures. They slide sideways on a phone.
+function handicapReviewPage() {
+  show(backButton(), h('h1', {}, '2026 End of Season Handicap Review'), h('p', { class: 'muted' }, 'Slide sideways to see the whole table.'),
+    [1, 2].map((n) => h('div', { class: 'wide-page' }, h('img', { src: `img/2026-handicap-review-${n}.jpg`, alt: `Handicap review, page ${n} of 2` }))));
+  window.scrollTo(0, 0);
 }
 
 // ---------- organiser ----------
@@ -2475,7 +2512,7 @@ function clubPage(tab = 'honours', item) {
     body = [h('p', {}, h('a', { href: '#/club/ryder' }, '← All Ryder Cup events')), h('h2', {}, `SST Ryder Cup ${r.title}`),
       r.sheet ? h('p', {}, ext(sheet(r.sheet), 'Open the scoring spreadsheet')) : null,
       h('div', { class: 'card writeup' }, writeUp(r.text)),
-      r.photos.map((src) => h('a', { href: src, target: '_blank' }, h('img', { src, class: 'photo', loading: 'lazy', alt: `${r.title} photo` })))];
+      r.photos.map((src) => h('a', { href: photoLink(src) }, h('img', { src, class: 'photo', loading: 'lazy', alt: `${r.title} photo` })))];
   } else if (tab === 'ryder') {
     body = [h('p', {}, ext(sheet(RYDER_STATS_SHEET), 'All Time SST Ryder Cup Statistics (spreadsheet)')),
       h('div', { class: 'holegrid' }, RYDER_CUP.map((r) => h('a', { href: `#/club/ryder/${r.id}`, class: 'card tile' },
@@ -2606,6 +2643,9 @@ async function route() {
   try {
     if (parts[0] === 'e' && parts[1]) await eventPage(Number(parts[1]), parts[2] || null, parts[3] ? Number(parts[3]) : null);
     else if (parts[0] === 'partners') await partnersPage();
+    else if (parts[0] === 'guide') await guidePage();
+    else if (parts[0] === 'photo' && parts[1]) photoPage(decodeURIComponent(parts[1]));
+    else if (parts[0] === 'handicaps' && parts[1] === 'review') handicapReviewPage();
     else if (parts[0] === 'handicaps') await handicapsPage();
     else if (parts[0] === 'stats') await statsPage(parts[1] ? decodeURIComponent(parts[1]) : null);
     else if (parts[0] === 'money') await moneyPage(parts[1]);

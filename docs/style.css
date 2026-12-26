@@ -156,3 +156,23 @@ textarea { font:inherit; padding:8px 10px; border:1px solid var(--line); border-
 .season summary { cursor:pointer; padding:10px 14px; background:#fff; border:1px solid var(--line); border-radius:12px; font-weight:700; }
 .season summary .muted { font-weight:400; }
 .nick { display:block; width:100%; max-width:180px; margin-top:4px; }
+.wide-page { overflow-x:auto; margin:10px 0; border:1px solid var(--line); border-radius:12px; background:#fff; }
+.wide-page img { display:block; width:100%; min-width:850px; height:auto; }
+.guide .card { padding:16px; scroll-margin-top:170px; }
+.guide h1 { font-size:1.5rem; margin:0; }
+.guide h2 { font-size:1.25rem; margin:0 0 .6em; color:var(--green); }
+.guide h3 { font-size:1.05rem; margin:1em 0 .2em; }
+.guide p { margin:0 0 .7em; }
+.guide ol, .guide ul { margin:0 0 .7em; padding-left:1.4em; }
+.guide li { margin-bottom:.4em; }
+.guide img { display:block; width:100%; max-width:300px; margin:14px auto; border:1px solid var(--line); border-radius:12px; }
+.guide .item + .item { border-top:1px solid var(--line); margin-top:16px; padding-top:4px; }
+.guide .item { display:flex; flex-direction:column-reverse; }
+.guide .tip { background:#fff6dc; border-radius:10px; padding:10px 14px; margin-top:12px; }
+.guide .tip p:last-child { margin:0; }
+.guide td { vertical-align:top; padding:10px 6px; }
+.guide td:first-child { font-weight:700; width:36%; }
+@media (min-width:700px) {
+  .guide .side { display:grid; grid-template-columns:1fr 280px; gap:24px; align-items:start; }
+  .guide .item { display:grid; grid-template-columns:280px 1fr; gap:24px; align-items:start; }
+}
