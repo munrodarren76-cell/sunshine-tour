@@ -183,21 +183,38 @@ async function partnerCounts(season, excludeEventId) {
 }
 
 // ---------- pages ----------
-// What players see first: the photo from the old website's front page, then a way in.
-const INVITE = (url) => '☀️ The Sunshine Tour has a new web app! Sign up for tee times, enter your scores and see live results here:\n'
-  + url + '\n\nTip: open it on your phone and choose "Add to Home Screen" so it works like an app.';
+// What players see first: a welcome, the four things they use most, then the photo from the old
+// website's front page. The guide is a PDF; guide/README.md says how to update it.
+const GUIDE = 'files/how-to-guide.pdf';
 function welcomePage() {
-  const url = location.origin + location.pathname;
   const [year, name] = HONOURS.money?.[0] || [];
+  const tab = (icon, label, about, attrs) => h('a', { class: 'home-tab', ...attrs },
+    h('span', { class: 'icon', 'aria-hidden': 'true' }, icon), h('strong', {}, label), h('span', { class: 'about' }, about));
   show(h('div', { class: 'welcome' },
-    h('img', { src: 'img/welcome.jpg', alt: name ? `${name}, ${year} leading money winner` : 'Sunshine Tour presentation' }),
-    name ? h('p', { class: 'caption' }, `${year} Leading Money Winner: ${name}`) : null,
     h('h1', {}, 'Welcome to the Sunshine 🌞 Tour'),
-    h('div', { class: 'row', style: 'justify-content:center' },
-      h('a', { href: '#/events', class: 'btn' }, 'Events and sign-up'),
-      h('a', { href: '#/history', class: 'btn ghost' }, 'Results')),
-    h('div', { class: 'row', style: 'justify-content:center;margin-top:14px' },
-      h('a', { href: 'https://wa.me/?text=' + encodeURIComponent(INVITE(url)), target: '_blank', rel: 'noopener', class: 'btn whatsapp' }, 'Share on WhatsApp'))));
+    h('div', { class: 'home-tabs' },
+      tab('📅', 'Events & sign-up', 'Book your tee time', { href: '#/events' }),
+      tab('✏️', 'Enter score', 'Send in your card', { href: '#/score' }),
+      tab('🏆', 'Results', 'See who won', { href: '#/history' }),
+      tab('📖', 'How to Use the New Web App', 'A quick guide', { href: GUIDE, target: '_blank', rel: 'noopener' })),
+    h('img', { src: 'img/welcome.jpg', alt: name ? `${name}, ${year} leading money winner` : 'Sunshine Tour presentation' }),
+    name ? h('p', { class: 'caption' }, `${year} Leading Money Winner: ${name}`) : null));
+}
+
+// "Enter score" on the front page. Goes straight to the score page of the event just played, or
+// asks which one if there are several still waiting for scores.
+async function enterScorePage() {
+  const waiting = (await eventList()).filter((e) => e.status !== 'final');
+  const played = waiting.filter((e) => e.event_date <= today());
+  if (played.length === 1) return location.replace(`#/e/${played[0].id}/score`);
+  const next = waiting.filter((e) => e.event_date > today()).pop();
+  const link = (e) => h('a', { href: `#/e/${e.id}/score`, class: 'card row spread', style: 'text-decoration:none;color:inherit' },
+    h('div', {}, h('strong', {}, e.title || fmtDate(e.event_date)), h('div', { class: 'muted' }, `${fmtDate(e.event_date)} · ${e.course}`)),
+    h('span', { class: 'pill open' }, 'Enter score'));
+  show(h('h1', {}, 'Enter score'),
+    played.length ? [h('p', {}, 'Which event is your score for?'), played.map(link)]
+      : [h('p', {}, 'There are no scores to enter at the moment. On the day of an event, this button takes you straight to your card.'),
+        next ? [h('h2', {}, 'Next event'), link(next)] : null]);
 }
 
 // Every event, newest first, with just the columns the lists show.
@@ -2585,6 +2602,7 @@ async function route() {
     else if (parts[0] === 'club') clubPage(parts[1], parts[2]);
     else if (parts[0] === 'admin') await adminPage(parts[1], parts[2], parts[3]);
     else if (parts[0] === 'events') await homePage();
+    else if (parts[0] === 'score') await enterScorePage();
     else if (parts[0] === 'calendar') await calendarPage(parts[1]);
     else welcomePage();
   } catch (e) {
