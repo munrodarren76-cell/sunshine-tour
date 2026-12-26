@@ -11,7 +11,9 @@ Handicap rules live in `docs/handicap.js` and match the 2026 workbook.
 
 ## Front page
 
-The front page has four buttons: Events & sign-up, Enter score, Results and How to Use the New Web App. "Enter score" goes straight to the card of the event just played; it stops doing so once that event is final. The last one opens the players' guide, a PDF in `docs/files/how-to-guide.pdf`. Its source is in `guide/`, with a note on how to update it.
+The front page has four buttons: Events & sign-up, Enter score, Results and How to Use the New Web App. "Enter score" goes straight to the card of the event just played; it stops doing so once that event is final. The last one opens the players' guide, which is in `docs/guide/` with a note on how to update it.
+
+Don't link straight to a PDF or picture that is part of this site. Opened from a phone's home screen, the app has no browser buttons, so players can't get back. Show it on a page of the app instead, as the guide, the handicap review and the photos do. Links to other sites, such as Google Drive, are fine.
 
 ## Home screen icon
 
