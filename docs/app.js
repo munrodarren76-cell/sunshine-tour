@@ -340,10 +340,23 @@ async function signupView(ev, root) {
     fill(root, h('p', {}, 'Who are you? We\'ll remember on this phone.'),
       namePicker(plist, (p) => book(slot, p)), h('button', { class: 'ghost', onclick: route }, 'Back'));
   }
-  async function cancel() {
-    if (!mine) return;
-    try { await q(db.from('bookings').delete().eq('id', mine.id)); toast('Booking cancelled'); route(); } catch (e) { fail(e); }
+  async function cancel(b) {
+    try { await q(db.from('bookings').delete().eq('id', b.id)); me.id = me.id || b.player_id; toast('Booking cancelled'); route(); } catch (e) { fail(e); }
   }
+  // For a phone that doesn't know the player, or knows someone else: pick from the names booked in,
+  // then confirm. Looking a booking up changes nothing.
+  function findBooking() {
+    const back = () => h('button', { class: 'ghost', onclick: route }, 'Back');
+    const booked = bks.map((b) => P[b.player_id]).filter(Boolean).sort((a, b) => a.name.localeCompare(b.name)).map((p) => ({ ...p, active: true }));
+    fill(root, h('p', {}, 'Whose booking do you want to cancel?'), namePicker(booked, (p) => {
+      const b = bks.find((x) => x.player_id === p.id);
+      fill(root, h('div', { class: 'card' },
+        h('p', { style: 'margin-top:0' }, h('strong', {}, p.name), ' · ', b.slot == null ? 'booked: any time' : `booked: ${teeLabel(ev, b.slot)}`),
+        h('div', { class: 'row' }, h('button', { class: 'danger', onclick: () => cancel(b) }, 'Yes, cancel this booking'), back())));
+    }), back());
+  }
+  // Always on show while sign-up is open, so nobody has to hunt for it.
+  const cancelBtn = () => (bks.length ? h('button', { class: 'danger small', onclick: () => (mine ? cancel(mine) : findBooking()) }, 'Cancel my booking') : null);
 
   const status = h('div', { class: 'card' });
   if (me.id && P[me.id]) {
@@ -353,10 +366,10 @@ async function signupView(ev, root) {
       h('button', { class: 'ghost small', onclick: () => { me.id = null; route(); } }, 'Not you?')));
     if (open) status.append(h('div', { class: 'row', style: 'margin-top:8px' },
       mine?.slot !== null ? h('button', { class: 'ghost small', onclick: () => choose(null) }, 'I can play any time') : null,
-      mine ? h('button', { class: 'danger small', onclick: cancel }, 'Cancel my booking') : null));
+      cancelBtn()));
   } else {
     status.append(h('div', {}, open ? 'Tap a free spot to book. You\'ll be asked for your name the first time.' : 'Sign-up is closed.'));
-    if (open) status.append(h('div', { style: 'margin-top:8px' }, h('button', { class: 'ghost small', onclick: () => choose(null) }, 'I can play any time')));
+    if (open) status.append(h('div', { class: 'row', style: 'margin-top:8px' }, h('button', { class: 'ghost small', onclick: () => choose(null) }, 'I can play any time'), cancelBtn()));
   }
   if (open) status.append(h('p', { class: 'muted', style: 'margin:.5em 0 0' }, 'Green tags show players you haven\'t played with yet this season.'));
 
