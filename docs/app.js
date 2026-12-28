@@ -1108,12 +1108,12 @@ async function holesPage(tab = 'best') {
   const root = h('div');
   const tabs = h('div', { class: 'tabs' }, [['best', 'Best on each hole'], ['played', 'How the course played'], ['dots', 'Blobs & points']].map(([k, label]) =>
     h('a', { href: `#/holes/${k}`, class: k === tab ? 'on' : '' }, label)));
-  // Saved under a new name so a number kept from when the default was 10 doesn't override the default of 1.
-  const minApps = h('input', { type: 'number', min: '1', value: localStorage.getItem('sst_minrounds') || '1', style: 'width:5em' });
+  // Always opens on 1: the number isn't remembered, so an old choice can't hide players next time.
+  const minApps = h('input', { type: 'number', min: '1', value: '1', 'aria-label': 'Minimum rounds', style: 'width:5em' });
   const period = periodPicker(hr, render, { initial: 'season', days: tab === 'played' });
   period.fillDays(courseSel.value);
   courseSel.addEventListener('change', () => { period.fillDays(courseSel.value); render(); });
-  minApps.addEventListener('change', () => { localStorage.setItem('sst_minrounds', minApps.value); render(); });
+  minApps.addEventListener('change', render);
   let sortBy = 'avg';
   let dotSort = 'total', dotAsc = false;
   // Which points score the Blobs tab counts: 0 is a blob, like the editable 0 at the top of the old DotHoles tab.
@@ -1124,13 +1124,13 @@ async function holesPage(tab = 'best') {
   function render() {
     const [from, to] = period.range();
     const allCourses = !courseSel.value;
+    const min = Number(minApps.value) || 1;
     const sel = hr.filter((r) => (allCourses || r.course === courseSel.value) && r.round_date >= from && r.round_date <= to);
     const card = cards[courseSel.value];
     if (!sel.length) return fill(root, h('p', { class: 'muted' }, 'No hole-by-hole scores for this choice.'));
     const holeAvg = Array.from({ length: 18 }, (_, i) => avgOf(sel.map((r) => r.holes[i])));
     const info = (i) => (card?.par ? ` · par ${card.par[i]} · SI ${card.si[i]}` : '');
     if (tab === 'best') {
-      const min = Number(minApps.value) || 1;
       const byPlayer = {};
       sel.forEach((r) => (byPlayer[r.player] ||= []).push(r));
       const qualified = Object.entries(byPlayer).filter(([, rs]) => rs.length >= min);
@@ -1155,8 +1155,10 @@ async function holesPage(tab = 'best') {
       const rows = Object.values(byPlayer).map((d) => ({ ...d, total: d.holes.reduce((a, b) => a + b, 0) }));
       if (allCourses && typeof dotSort === 'number') { dotSort = 'total'; dotAsc = false; } // no hole columns to sort by
       const key = (d) => (dotSort === 'total' ? d.total : dotSort === 'avg' ? d.total / d.rounds : dotSort === 'rounds' ? d.rounds : d.holes[dotSort]);
-      const sorted = dotSort === 'name' ? [...rows].sort((x, y) => x.n.localeCompare(y.n) * (dotAsc ? -1 : 1))
-        : [...rows].sort((x, y) => (dotAsc ? key(x) - key(y) : key(y) - key(x)) || y.rounds - x.rounds || x.n.localeCompare(y.n));
+      // The minimum only decides which players are listed; the hole and course totals count every round.
+      const listed = rows.filter((d) => d.rounds >= min), isListed = new Set(listed.map((d) => d.n));
+      const sorted = dotSort === 'name' ? [...listed].sort((x, y) => x.n.localeCompare(y.n) * (dotAsc ? -1 : 1))
+        : [...listed].sort((x, y) => (dotAsc ? key(x) - key(y) : key(y) - key(x)) || y.rounds - x.rounds || x.n.localeCompare(y.n));
       const holeTotals = Array.from({ length: 18 }, (_, i) => rows.reduce((a, d) => a + d.holes[i], 0));
       const grand = holeTotals.reduce((a, b) => a + b, 0);
       const worst = Math.max(...holeTotals);
@@ -1175,9 +1177,9 @@ async function holesPage(tab = 'best') {
           h('tbody', {},
             sorted.map((d) => h('tr', {}, h('td', {}, playerLink(d.n)), h('td', { class: 'num' }, h('strong', {}, d.total)),
               h('td', { class: 'num muted' }, d.rounds), h('td', { class: 'num' }, (d.total / d.rounds).toFixed(2)), allCourses ? null : d.holes.map((c) => h('td', { class: 'num' + (c ? '' : ' muted') }, c)))),
-            h('tr', { class: 'avg' }, h('td', {}, 'Totals'), h('td', { class: 'num' }, grand), h('td', { class: 'num muted' }, sel.length), h('td', { class: 'num' }, (grand / sel.length).toFixed(2)),
+            h('tr', { class: 'avg' }, h('td', {}, min > 1 ? 'Everyone' : 'Totals'), h('td', { class: 'num' }, grand), h('td', { class: 'num muted' }, sel.length), h('td', { class: 'num' }, (grand / sel.length).toFixed(2)),
               allCourses ? null : holeTotals.map((c) => h('td', { class: 'num' + (c === worst && c ? ' best' : '') }, c)))))),
-        h('p', { class: 'muted', style: 'font-size:.85rem' }, `${want === 0 ? 'A blob is a hole scored 0 points (the dot holes in the old sheet). ' : ''}Most ${many} first. Tap a heading to sort by it, and tap it again to turn the order round. Per rd is ${many} per round played. ${allCourses ? '' : 'The highlighted total is the hole with the most. '}Change the points scored at the top to count 1, 2, 3, 4 or 5-pointers instead.`)];
+        h('p', { class: 'muted', style: 'font-size:.85rem' }, `${min > 1 ? `Only players with at least ${min} rounds are listed, but the totals count everyone. ` : ''}${want === 0 ? 'A blob is a hole scored 0 points (the dot holes in the old sheet). ' : ''}Most ${many} first. Tap a heading to sort by it, and tap it again to turn the order round. Per rd is ${many} per round played. ${allCourses ? '' : 'The highlighted total is the hole with the most. '}Change the points scored at the top to count 1, 2, 3, 4 or 5-pointers instead.`)];
       // All courses together: the worst holes anywhere, then each course, then the players (without hole columns).
       const allCoursesDots = () => {
         const byCourse = {};
@@ -1204,7 +1206,7 @@ async function holesPage(tab = 'best') {
           h('div', { class: 'holegrid' }, spots.map(({ c, i, count }) => {
             const who = {};
             c.rs.forEach((r) => { const d = (who[r.player] ||= { n: r.player, hits: 0, rounds: 0 }); d.rounds++; if (r.holes[i] != null && hit(r.holes[i])) d.hits++; });
-            const top = Object.values(who).filter((d) => d.hits).sort((x, y) => y.hits - x.hits || x.rounds - y.rounds || x.n.localeCompare(y.n)).slice(0, 5);
+            const top = Object.values(who).filter((d) => d.hits && isListed.has(d.n)).sort((x, y) => y.hits - x.hits || x.rounds - y.rounds || x.n.localeCompare(y.n)).slice(0, 5);
             const cc = cards[c.course];
             return h('div', { class: 'card' }, h('strong', {}, `${c.course}, hole ${i + 1}`),
               h('div', { class: 'muted', style: 'font-size:.85rem' }, `${count} in ${c.rs.length} rounds · ${pct(count, c.rs.length)}${cc?.par ? ` · par ${cc.par[i]} · SI ${cc.si[i]}` : ''}`),
@@ -1220,12 +1222,12 @@ async function holesPage(tab = 'best') {
           grand ? h('strong', {}, `${mostHole}: hole ${order[0] + 1} (${holeTotals[order[0]]}, ${pct(holeTotals[order[0]])} of rounds).`) : null),
         h('h2', {}, want === 0 ? 'Most blobbed holes' : `Holes with the most ${many}`),
         h('div', { class: 'holegrid' }, order.map((i) => {
-          const top = rows.filter((d) => d.holes[i]).sort((x, y) => y.holes[i] - x.holes[i] || x.rounds - y.rounds || x.n.localeCompare(y.n)).slice(0, 5);
+          const top = listed.filter((d) => d.holes[i]).sort((x, y) => y.holes[i] - x.holes[i] || x.rounds - y.rounds || x.n.localeCompare(y.n)).slice(0, 5);
           return h('div', { class: 'card' }, h('div', { class: 'row spread' }, h('strong', {}, `Hole ${i + 1}`),
               h('span', { class: 'muted', style: 'font-size:.85rem' }, `${holeTotals[i]} ${holeTotals[i] === 1 ? one : many} · ${pct(holeTotals[i])}${info(i)}`)),
             top.length ? h('table', { class: 'mini' }, h('tbody', {}, top.map((t, k) => h('tr', { class: k === 0 ? 'lead' : '' }, h('td', {}, playerLink(t.n)),
               h('td', { class: 'num' }, t.holes[i]), h('td', { class: 'num muted' }, `${t.rounds}`)))))
-              : h('p', { class: 'muted', style: 'margin:4px 0 0' }, `No ${many}`));
+              : h('p', { class: 'muted', style: 'margin:4px 0 0' }, holeTotals[i] ? `Nobody with ${min} rounds` : `No ${many}`));
         })),
         h('p', { class: 'muted', style: 'font-size:.85rem' }, `Each line: ${many} on the hole, then rounds played in this time. % is the share of all rounds.`),
         ...playerTable());
@@ -1244,7 +1246,7 @@ async function holesPage(tab = 'best') {
     }
   }
   show(h('h1', {}, 'Course stats'), tabs,
-    h('div', { class: 'row' }, courseSel, period.el, tab === 'best' ? h('span', { class: 'row' }, 'Min rounds', minApps) : null, tab === 'dots' ? ptsSel : null), root);
+    h('div', { class: 'row' }, courseSel, period.el, tab === 'dots' ? ptsSel : null, tab !== 'played' ? h('span', { class: 'row' }, 'Min rounds', minApps) : null), root);
   render();
 }
 
