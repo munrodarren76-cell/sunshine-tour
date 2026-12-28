@@ -1103,7 +1103,8 @@ async function holesPage(tab = 'best') {
   loading('Course stats');
   const [rounds, cards] = await Promise.all([allRounds(), courseCards()]);
   const hr = rounds.filter((r) => r.holes);
-  const courseSel = courseSelect(hr, { all: false, holesOnly: true });
+  // Hole 1 at one course has nothing to do with hole 1 at another, so only Blobs & points can add courses together.
+  const courseSel = courseSelect(hr, { all: tab === 'dots', holesOnly: true });
   const root = h('div');
   const tabs = h('div', { class: 'tabs' }, [['best', 'Best on each hole'], ['played', 'How the course played'], ['dots', 'Blobs & points']].map(([k, label]) =>
     h('a', { href: `#/holes/${k}`, class: k === tab ? 'on' : '' }, label)));
@@ -1122,7 +1123,8 @@ async function holesPage(tab = 'best') {
   ptsSel.addEventListener('change', () => { localStorage.setItem('sst_dotpts', ptsSel.value); render(); });
   function render() {
     const [from, to] = period.range();
-    const sel = hr.filter((r) => r.course === courseSel.value && r.round_date >= from && r.round_date <= to);
+    const allCourses = !courseSel.value;
+    const sel = hr.filter((r) => (allCourses || r.course === courseSel.value) && r.round_date >= from && r.round_date <= to);
     const card = cards[courseSel.value];
     if (!sel.length) return fill(root, h('p', { class: 'muted' }, 'No hole-by-hole scores for this choice.'));
     const holeAvg = Array.from({ length: 18 }, (_, i) => avgOf(sel.map((r) => r.holes[i])));
@@ -1151,6 +1153,7 @@ async function holesPage(tab = 'best') {
       const byPlayer = {};
       sel.forEach((r) => { const d = (byPlayer[r.player] ||= { n: r.player, rounds: 0, holes: Array(18).fill(0) }); d.rounds++; r.holes.forEach((p, i) => { if (p != null && hit(p)) d.holes[i]++; }); });
       const rows = Object.values(byPlayer).map((d) => ({ ...d, total: d.holes.reduce((a, b) => a + b, 0) }));
+      if (allCourses && typeof dotSort === 'number') { dotSort = 'total'; dotAsc = false; } // no hole columns to sort by
       const key = (d) => (dotSort === 'total' ? d.total : dotSort === 'avg' ? d.total / d.rounds : dotSort === 'rounds' ? d.rounds : d.holes[dotSort]);
       const sorted = dotSort === 'name' ? [...rows].sort((x, y) => x.n.localeCompare(y.n) * (dotAsc ? -1 : 1))
         : [...rows].sort((x, y) => (dotAsc ? key(x) - key(y) : key(y) - key(x)) || y.rounds - x.rounds || x.n.localeCompare(y.n));
@@ -1162,7 +1165,56 @@ async function holesPage(tab = 'best') {
       const th = (label, k, title) => h('th', { class: 'num' + (dotSort === k ? ' on' : ''), title }, h('a', { href: 'javascript:void 0', onclick: () => sortBy(k) }, label + arrow(k)));
       const order = holeTotals.map((c, i) => i).sort((a, b) => holeTotals[b] - holeTotals[a] || a - b);
       const info = (i) => (card?.par ? ` · par ${card.par[i]} · SI ${card.si[i]}` : '');
-      const pct = (c) => { const v = (100 * c) / sel.length; return (v && v < 1 ? v.toFixed(1) : Math.round(v)) + '%'; };
+      const pct = (c, of = sel.length) => { const v = (100 * c) / of; return (v && v < 1 ? v.toFixed(1) : Math.round(v)) + '%'; };
+      const playerTable = () => [
+        h('h2', {}, `${Many} by player`),
+        h('div', { class: 'scroll', style: 'overflow-x:auto' }, h('table', { class: 'cards dots' },
+          h('thead', {}, h('tr', {}, h('th', {}, h('a', { href: 'javascript:void 0', onclick: () => sortBy('name') }, 'Player' + arrow('name'))),
+            th(Many.replace('-pointers', 's'), 'total'), th('Rds', 'rounds', 'Rounds played'), th('Per rd', 'avg', `${Many} per round`),
+            allCourses ? null : holeTotals.map((_, i) => th(String(i + 1), i, card?.par ? `Par ${card.par[i]}, SI ${card.si[i]}` : '')))),
+          h('tbody', {},
+            sorted.map((d) => h('tr', {}, h('td', {}, playerLink(d.n)), h('td', { class: 'num' }, h('strong', {}, d.total)),
+              h('td', { class: 'num muted' }, d.rounds), h('td', { class: 'num' }, (d.total / d.rounds).toFixed(2)), allCourses ? null : d.holes.map((c) => h('td', { class: 'num' + (c ? '' : ' muted') }, c)))),
+            h('tr', { class: 'avg' }, h('td', {}, 'Totals'), h('td', { class: 'num' }, grand), h('td', { class: 'num muted' }, sel.length), h('td', { class: 'num' }, (grand / sel.length).toFixed(2)),
+              allCourses ? null : holeTotals.map((c) => h('td', { class: 'num' + (c === worst && c ? ' best' : '') }, c)))))),
+        h('p', { class: 'muted', style: 'font-size:.85rem' }, `${want === 0 ? 'A blob is a hole scored 0 points (the dot holes in the old sheet). ' : ''}Most ${many} first. Tap a heading to sort by it, and tap it again to turn the order round. Per rd is ${many} per round played. ${allCourses ? '' : 'The highlighted total is the hole with the most. '}Change the points scored at the top to count 1, 2, 3, 4 or 5-pointers instead.`)];
+      // All courses together: the worst holes anywhere, then each course, then the players (without hole columns).
+      const allCoursesDots = () => {
+        const byCourse = {};
+        sel.forEach((r) => (byCourse[r.course] ||= []).push(r));
+        const list = Object.entries(byCourse).map(([course, rs]) => {
+          const holes = Array.from({ length: 18 }, (_, i) => rs.filter((r) => r.holes[i] != null && hit(r.holes[i])).length);
+          return { course, rs, holes, total: holes.reduce((a, b) => a + b, 0), top: holes.indexOf(Math.max(...holes)) };
+        }).sort((a, b) => b.total / b.rs.length - a.total / a.rs.length || a.course.localeCompare(b.course));
+        const spots = list.flatMap((c) => c.holes.map((count, i) => ({ c, i, count, rate: count / c.rs.length })))
+          .filter((x) => x.count).sort((a, b) => b.rate - a.rate || b.count - a.count).slice(0, 12);
+        const open = (course) => { courseSel.value = course; render(); window.scrollTo(0, 0); };
+        const courseLink = (course) => h('a', { href: 'javascript:void 0', onclick: () => open(course) }, course);
+        return [
+          h('p', {}, `${grand} ${grand === 1 ? one : many} in ${sel.length} rounds ${period.describe()} at ${list.length} ${list.length === 1 ? 'course' : 'courses'}. `,
+            spots.length ? h('strong', {}, `${mostHole}: hole ${spots[0].i + 1} at ${spots[0].c.course} (${pct(spots[0].count, spots[0].c.rs.length)} of rounds there).`) : null),
+          ...playerTable(),
+          h('h2', {}, `${Many} by course`),
+          h('div', { class: 'scroll', style: 'overflow-x:auto' }, h('table', {},
+            h('thead', {}, h('tr', {}, h('th', {}, 'Course'), h('th', { class: 'num' }, 'Rds'), h('th', { class: 'num' }, 'Total'), h('th', { class: 'num' }, 'Per rd'), h('th', { class: 'num' }, 'Top hole'))),
+            h('tbody', {}, list.map((c) => h('tr', {}, h('td', {}, courseLink(c.course)), h('td', { class: 'num muted' }, c.rs.length), h('td', { class: 'num' }, h('strong', {}, c.total)),
+              h('td', { class: 'num' }, (c.total / c.rs.length).toFixed(2)), h('td', { class: 'num' }, c.total ? c.top + 1 : '–')))))),
+          h('p', { class: 'muted', style: 'font-size:.85rem' }, `Most ${many} per round first. Tap a course to see it hole by hole.`),
+          spots.length ? h('h2', {}, want === 0 ? 'Most blobbed holes anywhere' : `Holes with the most ${many} anywhere`) : null,
+          h('div', { class: 'holegrid' }, spots.map(({ c, i, count }) => {
+            const who = {};
+            c.rs.forEach((r) => { const d = (who[r.player] ||= { n: r.player, hits: 0, rounds: 0 }); d.rounds++; if (r.holes[i] != null && hit(r.holes[i])) d.hits++; });
+            const top = Object.values(who).filter((d) => d.hits).sort((x, y) => y.hits - x.hits || x.rounds - y.rounds || x.n.localeCompare(y.n)).slice(0, 5);
+            const cc = cards[c.course];
+            return h('div', { class: 'card' }, h('strong', {}, `${c.course}, hole ${i + 1}`),
+              h('div', { class: 'muted', style: 'font-size:.85rem' }, `${count} in ${c.rs.length} rounds · ${pct(count, c.rs.length)}${cc?.par ? ` · par ${cc.par[i]} · SI ${cc.si[i]}` : ''}`),
+              h('table', { class: 'mini' }, h('tbody', {}, top.map((t, k) => h('tr', { class: k === 0 ? 'lead' : '' }, h('td', {}, playerLink(t.n)),
+                h('td', { class: 'num' }, t.hits), h('td', { class: 'num muted' }, `${t.rounds}`))))));
+          })),
+          spots.length ? h('p', { class: 'muted', style: 'font-size:.85rem' }, `Ranked by share of the rounds played at that course. Each line: ${many} on the hole, then rounds played there.`) : null,
+        ];
+      };
+      if (allCourses) return fill(root, ...allCoursesDots());
       fill(root,
         h('p', {}, `${grand} ${grand === 1 ? one : many} in ${sel.length} rounds ${period.describe()} at ${courseSel.value}. `,
           grand ? h('strong', {}, `${mostHole}: hole ${order[0] + 1} (${holeTotals[order[0]]}, ${pct(holeTotals[order[0]])} of rounds).`) : null),
@@ -1176,17 +1228,7 @@ async function holesPage(tab = 'best') {
               : h('p', { class: 'muted', style: 'margin:4px 0 0' }, `No ${many}`));
         })),
         h('p', { class: 'muted', style: 'font-size:.85rem' }, `Each line: ${many} on the hole, then rounds played in this time. % is the share of all rounds.`),
-        h('h2', {}, `${Many} by player`),
-        h('div', { class: 'scroll', style: 'overflow-x:auto' }, h('table', { class: 'cards dots' },
-          h('thead', {}, h('tr', {}, h('th', {}, h('a', { href: 'javascript:void 0', onclick: () => sortBy('name') }, 'Player' + arrow('name'))),
-            th(Many.replace('-pointers', 's'), 'total'), th('Rds', 'rounds', 'Rounds played'), th('Per rd', 'avg', `${Many} per round`),
-            holeTotals.map((_, i) => th(String(i + 1), i, card?.par ? `Par ${card.par[i]}, SI ${card.si[i]}` : '')))),
-          h('tbody', {},
-            sorted.map((d) => h('tr', {}, h('td', {}, playerLink(d.n)), h('td', { class: 'num' }, h('strong', {}, d.total)),
-              h('td', { class: 'num muted' }, d.rounds), h('td', { class: 'num' }, (d.total / d.rounds).toFixed(2)), d.holes.map((c) => h('td', { class: 'num' + (c ? '' : ' muted') }, c)))),
-            h('tr', { class: 'avg' }, h('td', {}, 'Totals'), h('td', { class: 'num' }, grand), h('td', { class: 'num muted' }, sel.length), h('td', { class: 'num' }, (grand / sel.length).toFixed(2)),
-              holeTotals.map((c) => h('td', { class: 'num' + (c === worst && c ? ' best' : '') }, c)))))),
-        h('p', { class: 'muted', style: 'font-size:.85rem' }, `${want === 0 ? 'A blob is a hole scored 0 points (the dot holes in the old sheet). ' : ''}Most ${many} first. Tap a heading to sort by it, and tap it again to turn the order round. Per rd is ${many} per round played. The highlighted total is the hole with the most. Change the points scored at the top to count 1, 2, 3, 4 or 5-pointers instead.`));
+        ...playerTable());
     } else {
       const parTotal = card?.par ? card.par.reduce((a, b) => a + b, 0) : null;
       const rows = holeAvg.map((a, i) => ({ hole: i + 1, a, par: card?.par?.[i], si: card?.si?.[i] }));
