@@ -2535,10 +2535,9 @@ function clubPage(tab = 'honours', item) {
       h('table', {}, h('tbody', {}, SPREADSHEETS.map(([y, id]) => h('tr', {}, h('td', {}, String(y)), h('td', {}, ext(drive(id), 'Open')))))) ];
   } else {
     body = [h('div', { class: 'card' }, h('h2', {}, 'Season reports'), REPORTS.map((r) => h('p', {}, ext(drive(r.file), r.title)))),
-      honourTable("Road to 'Bramshaw' champions", HONOURS.bramshaw),
       moneyListLink(),
       honourTable('Leading money winners', HONOURS.money),
-      honourTable('Summer Tour winners', HONOURS.summer, true)];
+      honourTable("Road to 'Bramshaw' champions", HONOURS.bramshaw)];
   }
   show(h('h1', {}, 'Hall of Fame'), nav, body);
 }
