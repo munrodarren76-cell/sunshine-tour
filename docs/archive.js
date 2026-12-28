@@ -187,6 +187,9 @@ export const REPORTS = [
 
 export const RYDER_STATS_SHEET = '10hHK7xINO5j9QArCHKYS3xs-E01qFZEdqFDVlVO6THE';
 
+// The overall score shown on the Ryder Cup tab. Update it after each Ryder Cup event.
+export const RYDER_SCORE = [['Team Munro', '🔵', 7], ['Team Trimby', '⚪️', 5]];
+
 export const RYDER_CUP = [
  {
   "id": "singles-2026",

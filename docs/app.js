@@ -4,7 +4,7 @@ import { newHandicap, extraRule, formatHandicap } from './handicap.js';
 import { TEAM_GAMES, DEFAULT_GAME, teamGame, teamScore, ghostCard } from './teamgames.js';
 import { PAYSHEET, TEAM_PRIZE, paysheet, sharePrizes, splitMoney, playSkins, randomHole, holesLeft, canDraw, shuffledHoles, SKINS_ALLOWANCES, skinsAllowance, skinsHoles } from './winnings.js';
 import { buildWriteUp, holeScore, mergeWords } from './writeup.js';
-import { HONOURS, REPORTS, RYDER_STATS_SHEET, RYDER_CUP, SUMMER_TOURS, GALLERY, SPREADSHEETS, MONEY_LIST_URL, sheet, drive } from './archive.js';
+import { HONOURS, REPORTS, RYDER_STATS_SHEET, RYDER_SCORE, RYDER_CUP, SUMMER_TOURS, GALLERY, SPREADSHEETS, MONEY_LIST_URL, sheet, drive } from './archive.js';
 import { CALENDAR } from './calendar.js';
 import { displayName } from './writeup.js';
 
@@ -2514,7 +2514,8 @@ function clubPage(tab = 'honours', item) {
       h('div', { class: 'card writeup' }, writeUp(r.text)),
       r.photos.map((src) => h('a', { href: photoLink(src) }, h('img', { src, class: 'photo', loading: 'lazy', alt: `${r.title} photo` })))];
   } else if (tab === 'ryder') {
-    body = [h('p', {}, ext(sheet(RYDER_STATS_SHEET), 'All Time SST Ryder Cup Statistics (spreadsheet)')),
+    body = [h('div', { class: 'card ryder-score' }, RYDER_SCORE.map(([team, dot, score]) => h('div', {}, `${team} ${dot} ${score}`))),
+      h('p', {}, ext(sheet(RYDER_STATS_SHEET), 'All Time SST Ryder Cup Statistics (spreadsheet)')),
       h('div', { class: 'holegrid' }, RYDER_CUP.map((r) => h('a', { href: `#/club/ryder/${r.id}`, class: 'card tile' },
         h('img', { src: r.photos[0], loading: 'lazy', alt: '' }), h('strong', {}, r.title))))];
   } else if (tab === 'tour' && item) {

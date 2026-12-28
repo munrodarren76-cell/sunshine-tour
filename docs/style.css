@@ -110,6 +110,7 @@ a.home-tab:hover { filter:brightness(1.1); }
 @media (max-width:560px) { .photo-row { grid-template-columns:1fr; } .photo-row img { aspect-ratio:auto; } }
 .skins-now { text-align:center; border-color:var(--sun); background:#fffaf0; }
 .skins-now .big { font-size:2.4rem; font-weight:800; line-height:1.2; }
+.ryder-score { text-align:center; border-color:var(--sun); background:#fffaf0; font-size:1.7rem; font-weight:800; line-height:1.5; }
 .printsheet table.lined { font-size:.9rem; }
 .printsheet table.lined td, .printsheet table.lined th { border:1px solid #999; padding:5px 6px; height:1.9em; }
 .printsheet .sheetcols { display:grid; grid-template-columns:1fr; gap:0 18px; }
