@@ -123,6 +123,16 @@ const skinsNote = (sk, course) => sk.allowance === 'full' ? null
   : h('p', { class: 'muted' }, `Skins this week: ${skinsAllowance(sk.allowance).name.toLowerCase()}. The points shown are skins points.`);
 const gameSelect = (cur) => h('select', {}, TEAM_GAMES.map((g) => h('option', { value: g.id, selected: (cur || DEFAULT_GAME) === g.id }, g.name)));
 
+// Order for every results list: most points first, then level scores by the handicap played off that
+// day, lowest first (plus handicaps are stored as negatives, so they lead), then by name. A player
+// with no handicap on record goes after those with one. Only the listing: positions are still shared.
+// `of` turns a list item into { total, hc, name }.
+const byPoints = (of) => (a, b) => {
+  const x = of(a), y = of(b);
+  const hc = (v) => (v == null ? 999 : Number(v));
+  return y.total - x.total || hc(x.hc) - hc(y.hc) || (x.name || '').localeCompare(y.name || '');
+};
+
 // The player using this phone, remembered between visits.
 const me = {
   get id() { return Number(localStorage.getItem('sst_me')) || null; },
@@ -541,7 +551,7 @@ async function resultsView(ev, root) {
   const slotOf = Object.fromEntries(bks.map((b) => [b.player_id, b.slot]));
   const final = ev.status === 'final';
   const paid = results.some((r) => Number(r.earnings));
-  const sorted = [...scores].sort((a, b) => b.total - a.total || (P[a.player_id]?.name || '').localeCompare(P[b.player_id]?.name || ''));
+  const sorted = [...scores].sort(byPoints((s) => ({ total: s.total, hc: R[s.player_id]?.prev_hcap ?? P[s.player_id]?.handicap, name: P[s.player_id]?.name })));
   let pos = 0, last = null;
   const rows = sorted.map((s, i) => {
     if (s.total !== last) { pos = i + 1; last = s.total; }
@@ -634,9 +644,9 @@ const pinCm = (inches) => Math.round(Number(inches) * 2.54);
 const cmToPin = (cm) => Math.round((cm / 2.54) * 10000) / 10000;
 const fmtPin = (inches) => { const cm = pinCm(inches); return `${Math.floor(cm / 100)}m ${cm % 100}cm`; };
 const ordinal = (n) => n + (['th', 'st', 'nd', 'rd'][(n % 100 - 20) % 10] || ['th', 'st', 'nd', 'rd'][n % 100] || 'th');
-function divisionPrizes(ids, S, P, ntp, par3s) {
+function divisionPrizes(ids, S, P, ntp, par3s, hc) {
   // No countback: equal points share the position (two on 40 are joint 1st, the next is 3rd).
-  const ranked = ids.filter((id) => S[id]).sort((a, b) => S[b].total - S[a].total || P[a].name.localeCompare(P[b].name));
+  const ranked = ids.filter((id) => S[id]).sort(byPoints((id) => ({ total: S[id].total, hc: hc(id), name: P[id].name })));
   const pos = (id) => 1 + ranked.filter((x) => S[x].total > S[id].total).length;
   const tied = (id) => ranked.filter((x) => S[x].total === S[id].total).length > 1;
   const prize = {}; const problems = []; const pins = {};
@@ -744,7 +754,7 @@ async function divisionsView(ev, root) {
   const board = (ids, n) => {
     if (!ids.length) return null;
     const ntp = allNtp[n] || {};
-    const { ranked, prize, problems, pins } = divisionPrizes(ids, S, P, ntp, par3s);
+    const { ranked, prize, problems, pins } = divisionPrizes(ids, S, P, ntp, par3s, hc);
     const pinTable = par3s.length ? h('div', {}, h('h3', {}, `Division ${n} nearest the pin`),
       h('table', {}, h('thead', {}, h('tr', {}, h('th', {}, 'Hole'), h('th', {}, 'Nearest'), h('th', {}, '2nd'), h('th', {}, '3rd'))),
         h('tbody', {}, par3s.map((hole) => {
@@ -962,7 +972,7 @@ async function historyPage(date) {
     }
     const letters = Object.assign({}, ...evs.map((x) => x.letters));
     const teamOf = (r) => (r.live ? letters[r.key] : r.team) || '';
-    const day = rounds.filter((r) => r.round_date === sel.value).sort((a, b) => b.total - a.total || a.player.localeCompare(b.player));
+    const day = rounds.filter((r) => r.round_date === sel.value).sort(byPoints((r) => ({ total: r.total, hc: r.prev_hcap ?? r.new_hcap, name: r.player })));
     const withHoles = day.filter((r) => r.holes);
     const best = Array.from({ length: 18 }, (_, i) => Math.max(...withHoles.map((r) => r.holes[i])));
     const holeAvg = Array.from({ length: 18 }, (_, i) => avgOf(withHoles.map((r) => r.holes[i])));
@@ -1787,7 +1797,7 @@ async function adminEvent(id) {
       return h('option', { value: s, selected: winners.length === 1 && winners[0] === s },
         `Group ${groupLetter(ev, s)} (${teeLabel(ev, s)})${t ? ` – ${t.total}` : ''}`);
     }));
-  const lines = [...scores].sort((a, b) => b.total - a.total).map((s) => {
+  const lines = [...scores].sort(byPoints((s) => ({ total: s.total, hc: R[s.player_id]?.prev_hcap ?? P[s.player_id]?.handicap, name: P[s.player_id]?.name }))).map((s) => {
     const p = P[s.player_id]; const r = R[s.player_id];
     const prev = r?.prev_hcap != null ? Number(r.prev_hcap) : Number(p.handicap);
     const rule = newHandicap(s.total, prev);
@@ -1947,7 +1957,7 @@ async function winningsPage(id, print = false) {
     const skins = playSkins(st.order, skinCards.scores, st.players, st.manual);
     const { amounts, teamShare } = pay();
     const prizes = sharePrizes(scores, amounts, hcOf);
-    const rows = [...scores].sort((a, b) => b.total - a.total || name(a.player_id).localeCompare(name(b.player_id))).map((s) => {
+    const rows = [...scores].sort(byPoints((s) => ({ total: s.total, hc: hcOf(s.player_id), name: name(s.player_id) }))).map((s) => {
       const pid = s.player_id;
       const team = teamShare[pid] || 0;
       const prize = prizes[pid]?.amount || 0;
@@ -2291,7 +2301,7 @@ async function writeUpPage(id) {
   if (DIVISION_DATES.includes(ev.event_date)) {
     const { divs } = splitDivisions(bks, scores, P, R);
     divisions = divs.map((ids, i) => {
-      const { ranked, prize, pins } = divisionPrizes(ids, S, P, (ev.ntp || {})[i + 1] || {}, par3Holes(cards, ev.course));
+      const { ranked, prize, pins } = divisionPrizes(ids, S, P, (ev.ntp || {})[i + 1] || {}, par3Holes(cards, ev.course), hcOf);
       return { title: `Division ${i + 1}`, scores: ranked.map((pid) => ({ name: name(pid), total: S[pid].total })),
         booby: ranked.filter((pid) => (prize[pid] || []).some((x) => /booby/i.test(x))).map(name),
         pins: Object.entries(pins).filter(([, x]) => x.winner).map(([hole, x]) => ({ hole: Number(hole), name: name(x.winner) })) };
