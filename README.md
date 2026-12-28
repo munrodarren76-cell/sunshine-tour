@@ -86,11 +86,11 @@ alter table scores add column if not exists pin jsonb;
 
 Events listed in `SPOT_PRIZES` in `docs/app.js` get a Spot prizes tab and a line about the prizes on the sign-up page and in the night-before email and WhatsApp. For 31 Dec (Bert's prizes) that's nearest the pin in two on holes 1, 6, 10, 14 and 18, and longest drive on hole 15. Players enter their distance from the pin with their score, and the nearest on each hole wins. The organiser picks the longest drive on that tab when logged in, and can change any other winner there. A player can win more than one, but must stay for the presentation to win: if a winner has left, the organiser picks the next nearest. The winners also start off the "Other prizes" box in the write-up. It uses the same two database columns as the divisions prizes, so there is nothing new to run.
 
-## Booking alerts on the organiser's phone
+## Booking alerts for the organiser
 
-The organiser's phone gets an alert when a player books in or cancels for an upcoming event, with the tee time and how many are booked in. Tapping it opens the sign-up page. Moving to another tee time, and anything done while logged in as the organiser, sends nothing. The database sends the alert through the free [ntfy](https://ntfy.sh) app, and a failed alert never stops a booking.
+The organiser gets an email, which their phone shows like any other, when a player books in or cancels for an upcoming event. It has the tee time, how many are booked in and a link to the sign-up page. A Google Apps Script checks the app every 5 minutes and puts changes to the same event since the last check in one email. Moving to another tee time sends nothing. Bookings the organiser adds or removes are included.
 
-To switch this on, run `booking-alerts.sql` once in Supabase > SQL Editor, then install ntfy and subscribe to the topic it shows. Keep the topic private, because anyone who has it can read the alerts. Running the file again sends a test alert. To pause alerts, run `update alert_settings set enabled = false;`, and set it back to `true` to restart them.
+To switch this on, go to https://script.new, paste in `google-sheets/BookingAlerts.gs`, choose `setup` and click Run. A test email arrives straight away. Choose `stop` and click Run to switch it off.
 
 ## Night-before email and WhatsApp
 
