@@ -15,6 +15,10 @@ The front page has four buttons: Events & sign-up, Enter score, Results and How 
 
 Don't link straight to a PDF or picture that is part of this site. Opened from a phone's home screen, the app has no browser buttons, so players can't get back. Show it on a page of the app instead, as the guide, the handicap review and the photos do. Links to other sites, such as Google Drive, are fine.
 
+## Ryder Cup score
+
+The overall score at the top of Hall of Fame > Ryder Cup is typed in by hand: change `RYDER_SCORE` in `docs/archive.js` after each Ryder Cup event.
+
 ## Home screen icon
 
 The Sunshine Tour badge shows when a player adds the app to their home screen. The pictures are in `docs/img/icons/`: `apple-touch-icon.png` is for iPhone and iPad, and `docs/manifest.webmanifest` lists the ones for Android. A phone may keep the icon it had when the app was added, so to see a new one, delete the old icon and add the app again.
