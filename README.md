@@ -3,6 +3,7 @@
 Sign-up by tee time, hole-by-hole score entry, live results, playing partners and society handicaps.
 
 - `docs/` is the whole website (plain HTML, CSS and JavaScript, no build step). It is served by GitHub Pages from the `docs` folder.
+  Each merge to `main` starts a "pages build and deployment" run on the [Actions tab](https://github.com/munrodarren76-cell/sunshine-tour/actions), and the site updates when that run finishes, usually within a minute. If a run sits in the queue, the old site stays up. The next merge starts a fresh run, which publishes everything merged so far.
 - `docs/config.js` holds the Supabase project URL and the public anon key.
 - `schema.sql` sets up the database in Supabase (paste into the SQL Editor and run).
 - Player names and handicaps are loaded separately and are not kept in this repository.
