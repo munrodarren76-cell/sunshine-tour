@@ -1281,6 +1281,7 @@ async function seasonAppearances() {
 const ENTRY_FEE = 3;
 const MIN_ROUNDS = 5; // to be ranked on £ for £
 // A short all-time list, shown on the money winners page and in the Hall of Fame.
+const sinceNote = (y) => h('p', {}, `All-time figures start from the ${y} season, because no money winnings were recorded before ${y}.`);
 function allTimeMoney(rounds, meName, size) {
   const won = {};
   rounds.forEach((r) => { if (r.earnings) won[r.player] = (won[r.player] || 0) + r.earnings; });
@@ -1288,10 +1289,10 @@ function allTimeMoney(rounds, meName, size) {
     .sort((a, b) => b.won - a.won || a.player.localeCompare(b.player)).slice(0, size);
   if (!list.length) return null;
   const since = rounds.reduce((y, r) => (r.earnings ? Math.min(y, seasonOf(r.round_date)) : y), Infinity);
-  return h('div', { class: 'card' }, h('h2', {}, `All-time top ${size} money winners`),
+  return h('div', { class: 'card' }, h('h2', {}, `All-time top ${size} money winners`), sinceNote(since),
     h('ol', { class: 'topmoney' }, list.map((p) => h('li', { class: p.player === meName ? 'me' : '' },
       h('span', {}, `${list.findIndex((x) => x.won === p.won) + 1}. `, playerLink(p.player)), h('strong', {}, money(p.won))))),
-    h('p', { class: 'muted' }, `Money won since the ${seasonLabel(since)}. `, h('a', { href: '#/money/all' }, 'See the full all-time list')));
+    h('p', {}, h('a', { href: '#/money/all' }, 'See the full all-time list')));
 }
 async function moneyPage(season) {
   loading('Leading money winners');
@@ -1335,6 +1336,7 @@ async function moneyPage(season) {
     const th = (k, label) => h('th', { class: 'num' + (sort === k ? ' on' : ''), 'aria-sort': sort === k ? (asc ? 'ascending' : 'descending') : null },
       h('a', { href: 'javascript:void 0', onclick: () => sortBy(k) }, label + (sort === k ? (asc ? ' ▲' : ' ▼') : '')));
     fill(root,
+      seasonSel.value === 'all' ? sinceNote(seasons[seasons.length - 1]) : null,
       h('p', { class: 'muted' }, `${money(everyone.reduce((n, p) => n + p.won, 0))} won over ${events} event${events === 1 ? '' : 's'}, up to ${fmtDate(sel.reduce((d, r) => (r.round_date > d ? r.round_date : d), ''))}.`),
       h('p', { class: 'muted' }, 'Tap a column heading to sort by it. Tap it again to turn the order round.'),
       h('div', { style: 'overflow-x:auto' }, h('table', { class: 'scroll cards money' },
