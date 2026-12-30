@@ -1279,8 +1279,9 @@ async function seasonAppearances() {
 // Same sums as the handicaps and earnings spreadsheet: net profit is money won less £3 for each round.
 // Only days with money recorded count, so rounds before 2016 and events without saved winnings are left out.
 const ENTRY_FEE = 3;
-const MIN_ROUNDS = 5; // for the £ for £ ranking
+const MIN_ROUNDS = 5; // to be ranked on £ for £
 // A short all-time list, shown on the money winners page and in the Hall of Fame.
+const sinceNote = (y) => h('p', {}, `All-time figures start from the ${y} season, because no money winnings were recorded before ${y}.`);
 function allTimeMoney(rounds, meName, size) {
   const won = {};
   rounds.forEach((r) => { if (r.earnings) won[r.player] = (won[r.player] || 0) + r.earnings; });
@@ -1288,10 +1289,10 @@ function allTimeMoney(rounds, meName, size) {
     .sort((a, b) => b.won - a.won || a.player.localeCompare(b.player)).slice(0, size);
   if (!list.length) return null;
   const since = rounds.reduce((y, r) => (r.earnings ? Math.min(y, seasonOf(r.round_date)) : y), Infinity);
-  return h('div', { class: 'card' }, h('h2', {}, `All-time top ${size} money winners`),
+  return h('div', { class: 'card' }, h('h2', {}, `All-time top ${size} money winners`), sinceNote(since),
     h('ol', { class: 'topmoney' }, list.map((p) => h('li', { class: p.player === meName ? 'me' : '' },
       h('span', {}, `${list.findIndex((x) => x.won === p.won) + 1}. `, playerLink(p.player)), h('strong', {}, money(p.won))))),
-    h('p', { class: 'muted' }, `Money won since the ${seasonLabel(since)}. `, h('a', { href: '#/money/all' }, 'See the full all-time list')));
+    h('p', {}, h('a', { href: '#/money/all' }, 'See the full all-time list')));
 }
 async function moneyPage(season) {
   loading('Leading money winners');
@@ -1303,8 +1304,9 @@ async function moneyPage(season) {
   const meName = me.id && (await players()).find((p) => p.id === me.id)?.name;
   const seasonSel = h('select', { 'aria-label': 'Season' }, seasons.map((y) => h('option', { value: y }, seasonLabel(y))), h('option', { value: 'all' }, `All time (since ${seasons[seasons.length - 1]})`));
   seasonSel.value = season === 'all' || seasons.includes(Number(season)) ? season : seasons[0];
-  const rankSel = h('select', { 'aria-label': 'Rank by' }, h('option', { value: 'won' }, 'Money won'),
-    h('option', { value: 'per' }, `£ for £ (${MIN_ROUNDS}+ rounds)`), h('option', { value: 'net' }, 'Net profit'));
+  // Tap a column heading to sort by it; tap it again to turn the order round.
+  let sort = 'won', asc = false;
+  const sortBy = (k) => { asc = sort === k ? !asc : false; sort = k; render(); };
   const root = h('div');
   const allTime = h('div', {}, allTimeMoney(rounds, meName, 5));
   const signed = (n) => (n < 0 ? '-' : '') + money(Math.abs(n));
@@ -1318,27 +1320,35 @@ async function moneyPage(season) {
       const won = Math.round(p.won * 100) / 100;
       return { ...p, won, per: won / p.n, net: Math.round((won - ENTRY_FEE * p.n) * 100) / 100 };
     });
-    const key = rankSel.value;
-    const list = everyone.filter((p) => (key === 'won' ? p.won > 0 : key === 'per' ? p.n >= MIN_ROUNDS : true))
-      .sort((a, b) => b[key] - a[key] || a.player.localeCompare(b.player));
+    const key = sort;
+    // £ for £ means little after a round or two, so once somebody has played enough, the rest are listed below, unranked.
+    const enough = (p) => key !== 'per' || p.n >= MIN_ROUNDS;
+    const someUnranked = everyone.some(enough) && !everyone.every(enough);
+    const ranked = everyone.filter((p) => (key === 'won' ? p.won > 0 : !someUnranked || enough(p)))
+      .sort((a, b) => b[key] - a[key] || b.won - a.won || a.player.localeCompare(b.player));
+    ranked.forEach((p, i) => { p.pos = i && ranked[i - 1][key] === p[key] ? ranked[i - 1].pos : i + 1; });
+    if (asc) ranked.reverse();
+    const unranked = someUnranked ? everyone.filter((p) => !enough(p)).sort((a, b) => (asc ? a.per - b.per : b.per - a.per) || a.player.localeCompare(b.player)) : [];
+    const list = [...ranked, ...unranked];
     const without = everyone.filter((p) => !p.won).length;
     const events = new Set(sel.map((r) => r.round_date)).size;
     const cell = (k, text) => h('td', { class: 'num' }, k === key ? h('strong', {}, text) : text);
-    let pos = 0, last = null;
+    const th = (k, label) => h('th', { class: 'num' + (sort === k ? ' on' : ''), 'aria-sort': sort === k ? (asc ? 'ascending' : 'descending') : null },
+      h('a', { href: 'javascript:void 0', onclick: () => sortBy(k) }, label + (sort === k ? (asc ? ' ▲' : ' ▼') : '')));
     fill(root,
+      seasonSel.value === 'all' ? sinceNote(seasons[seasons.length - 1]) : null,
       h('p', { class: 'muted' }, `${money(everyone.reduce((n, p) => n + p.won, 0))} won over ${events} event${events === 1 ? '' : 's'}, up to ${fmtDate(sel.reduce((d, r) => (r.round_date > d ? r.round_date : d), ''))}.`),
-      list.length ? h('div', { style: 'overflow-x:auto' }, h('table', { class: 'scroll cards money' },
-        h('thead', {}, h('tr', {}, h('th', {}, 'Player'), h('th', { class: 'num' }, 'Won'), h('th', { class: 'num' }, 'Rds'), h('th', { class: 'num' }, '£ for £'), h('th', { class: 'num' }, 'Profit'))),
-        h('tbody', {}, list.map((p, i) => {
-          if (p[key] !== last) { pos = i + 1; last = p[key]; }
-          return h('tr', { class: p.player === meName ? 'me' : '' }, h('td', {}, `${pos}. `, playerLink(p.player)),
-            cell('won', money(p.won)), h('td', { class: 'num' }, p.n), cell('per', money(p.per)), cell('net', signed(p.net)));
-        })))) : h('p', {}, `Nobody has played ${MIN_ROUNDS} rounds yet this season.`),
+      h('p', { class: 'muted' }, 'Tap a column heading to sort by it. Tap it again to turn the order round.'),
+      h('div', { style: 'overflow-x:auto' }, h('table', { class: 'scroll cards money' },
+        h('thead', {}, h('tr', {}, h('th', {}, 'Player'), th('won', 'Won'), th('n', 'Rds'), th('per', '£ for £'), th('net', 'Profit'))),
+        h('tbody', {}, list.map((p) => h('tr', { class: p.player === meName ? 'me' : '' }, h('td', {}, p.pos ? `${p.pos}. ` : '– ', playerLink(p.player)),
+          cell('won', money(p.won)), cell('n', p.n), cell('per', money(p.per)), cell('net', signed(p.net))))))),
+      unranked.length ? h('p', { class: 'muted' }, `Players with fewer than ${MIN_ROUNDS} rounds are listed at the bottom without a place.`) : null,
       key === 'won' && without ? h('p', { class: 'muted' }, `${without} other player${without === 1 ? ' has' : 's have'} played without winning any money.`) : null,
       h('p', { class: 'muted', style: 'font-size:.85rem' }, `£ for £ is the average won per round. Net profit takes off the £${ENTRY_FEE} entry for each round.`));
   }
-  seasonSel.addEventListener('change', render); rankSel.addEventListener('change', render);
-  show(h('h1', {}, 'Leading money winners'), allTime, h('div', { class: 'row' }, seasonSel, rankSel),
+  seasonSel.addEventListener('change', render);
+  show(h('h1', {}, 'Leading money winners'), allTime, h('div', { class: 'row' }, seasonSel),
     MONEY_LIST_URL ? h('p', {}, ext(MONEY_LIST_URL, '2027 earnings spreadsheet')) : null, root);
   render();
 }
