@@ -939,6 +939,11 @@ function courseSelect(rounds, { all = true, initial = 'WWGC', holesOnly = false 
 function loading(title) { show(h('h1', {}, title), h('p', { class: 'muted' }, 'Loading every round since the first Sunshine Tour…')); }
 
 // Points by date: every card from one day, best score on each hole picked out.
+// Tabs across the top of Results. The spreadsheet lives in Google Drive, so its tab opens it there.
+const resultsTabs = (on) => h('div', { class: 'tabs results-tabs' },
+  h('a', { href: '#/history', class: on === 'date' ? 'on' : '' }, 'By date'),
+  h('a', { href: '#/money', class: on === 'money' ? 'on' : '' }, 'Money winners'),
+  MONEY_LIST_URL ? h('a', { href: MONEY_LIST_URL, target: '_blank', rel: 'noopener' }, '2027 spreadsheet ↗') : null);
 async function historyPage(date) {
   loading('Results by date');
   const rounds = await allRounds();
@@ -1001,7 +1006,7 @@ async function historyPage(date) {
           .map(([t, rs]) => h('tr', {}, h('td', {}, t, rs.some((r) => r.team_win) ? ' 🏆' : ''), h('td', {}, rs.map((r) => r.player).join(', ')), h('td', { class: 'num' }, rs.reduce((n, r) => n + r.total, 0))))))] : null);
   }
   sel.addEventListener('change', render);
-  show(h('h1', {}, 'Results by date'), moneyListLink(),
+  show(h('h1', {}, 'Results by date'), resultsTabs('date'),
     h('div', { class: 'row' }, h('button', { class: 'ghost small', onclick: () => go(1) }, '‹ Older'), sel, h('button', { class: 'ghost small', onclick: () => go(-1) }, 'Newer ›')), root);
   render();
 }
@@ -1348,8 +1353,7 @@ async function moneyPage(season) {
       h('p', { class: 'muted', style: 'font-size:.85rem' }, `£ for £ is the average won per round. Net profit takes off the £${ENTRY_FEE} entry for each round.`));
   }
   seasonSel.addEventListener('change', render);
-  show(h('h1', {}, 'Leading money winners'), allTime, h('div', { class: 'row' }, seasonSel),
-    MONEY_LIST_URL ? h('p', {}, ext(MONEY_LIST_URL, '2027 earnings spreadsheet')) : null, root);
+  show(h('h1', {}, 'Leading money winners'), resultsTabs('money'), allTime, h('div', { class: 'row' }, seasonSel), root);
   render();
 }
 
