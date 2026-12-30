@@ -1285,17 +1285,17 @@ async function seasonAppearances() {
 // Only days with money recorded count, so rounds before 2016 and events without saved winnings are left out.
 const ENTRY_FEE = 3;
 const MIN_ROUNDS = 5; // to be ranked on £ for £
-// A short all-time list, shown on the money winners page and in the Hall of Fame.
 const sinceNote = (y) => h('p', {}, `All-time figures start from the ${y} season, because no money winnings were recorded before ${y}.`);
-function allTimeMoney(rounds, meName, size) {
+// The all-time top 10, shown in the Hall of Fame.
+function allTimeMoney(rounds) {
   const won = {};
   rounds.forEach((r) => { if (r.earnings) won[r.player] = (won[r.player] || 0) + r.earnings; });
   const list = Object.entries(won).map(([player, n]) => ({ player, won: Math.round(n * 100) / 100 }))
-    .sort((a, b) => b.won - a.won || a.player.localeCompare(b.player)).slice(0, size);
+    .sort((a, b) => b.won - a.won || a.player.localeCompare(b.player)).slice(0, 10);
   if (!list.length) return null;
   const since = rounds.reduce((y, r) => (r.earnings ? Math.min(y, seasonOf(r.round_date)) : y), Infinity);
-  return h('div', { class: 'card' }, h('h2', {}, `All-time top ${size} money winners`), sinceNote(since),
-    h('ol', { class: 'topmoney' }, list.map((p) => h('li', { class: p.player === meName ? 'me' : '' },
+  return h('div', { class: 'card' }, h('h2', {}, 'All-time top 10 money winners'), sinceNote(since),
+    h('ol', { class: 'topmoney' }, list.map((p) => h('li', {},
       h('span', {}, `${list.findIndex((x) => x.won === p.won) + 1}. `, playerLink(p.player)), h('strong', {}, money(p.won))))),
     h('p', {}, h('a', { href: '#/money/all' }, 'See the full all-time list')));
 }
@@ -1313,11 +1313,9 @@ async function moneyPage(season) {
   let sort = 'won', asc = false;
   const sortBy = (k) => { asc = sort === k ? !asc : false; sort = k; render(); };
   const root = h('div');
-  const allTime = h('div', {}, allTimeMoney(rounds, meName, 5));
   const signed = (n) => (n < 0 ? '-' : '') + money(Math.abs(n));
   function render() {
     history.replaceState(null, '', '#/money/' + seasonSel.value);
-    allTime.hidden = seasonSel.value === 'all'; // the full list is showing instead
     const sel = seasonSel.value === 'all' ? rounds : rounds.filter((r) => seasonOf(r.round_date) === Number(seasonSel.value));
     const by = {};
     sel.forEach((r) => { const p = (by[r.player] ||= { player: r.player, n: 0, won: 0 }); p.n += 1; p.won += r.earnings; });
@@ -1353,7 +1351,7 @@ async function moneyPage(season) {
       h('p', { class: 'muted', style: 'font-size:.85rem' }, `£ for £ is the average won per round. Net profit takes off the £${ENTRY_FEE} entry for each round.`));
   }
   seasonSel.addEventListener('change', render);
-  show(h('h1', {}, 'Leading money winners'), resultsTabs('money'), allTime, h('div', { class: 'row' }, seasonSel), root);
+  show(h('h1', {}, 'Leading money winners'), resultsTabs('money'), h('div', { class: 'row' }, seasonSel), root);
   render();
 }
 
@@ -2619,7 +2617,7 @@ function clubPage(tab = 'honours', item) {
   } else {
     // The all-time list needs every round, so it drops in once they have loaded.
     const allTime = h('div');
-    allRounds().then((rounds) => fill(allTime, allTimeMoney(rounds, null, 10))).catch(console.error);
+    allRounds().then((rounds) => fill(allTime, allTimeMoney(rounds))).catch(console.error);
     body = [h('div', { class: 'card' }, h('h2', {}, 'Season reports'), REPORTS.map((r) => h('p', {}, ext(drive(r.file), r.title)))),
       moneyListLink(),
       allTime,

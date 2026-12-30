@@ -60,7 +60,6 @@ table.cards { font-size:.9rem; }
 table.cards th, table.cards td { padding:6px 5px; white-space:nowrap; }
 .topmoney { list-style:none; margin:0; padding:0; columns:2; column-gap:20px; font-size:.9rem; }
 .topmoney li { display:flex; justify-content:space-between; gap:6px; padding:5px 3px; border-bottom:1px solid var(--line); break-inside:avoid; white-space:nowrap; font-variant-numeric:tabular-nums; }
-.topmoney li.me { background:var(--green-l); }
 @media (max-width:480px) { .topmoney { columns:1; } }
 @media (max-width:420px) { table.money { font-size:.85rem; } table.money th, table.money td { padding:6px 3px; } table.money td:first-child { white-space:normal; } }
 td.best { background:var(--green-l); color:var(--green); font-weight:700; }
