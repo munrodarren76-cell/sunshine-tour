@@ -324,10 +324,32 @@ function reportView(ev, text, root) {
   fill(root, h('div', { class: 'card writeup' }, text.trim().split(/\n\s*\n/).map((para, i) => {
     // The headline and each section's title ("Team Game", "Skins"…) stand out from the text.
     const [first, ...rest] = para.split('\n');
-    if (!i && !rest.length && first.length <= 80) return h('h2', {}, first);
-    if (i && rest.length && first.length <= 40 && !/[.:!?]$/.test(first)) return [h('h3', {}, first), writeUp(rest.join('\n'))];
-    return writeUp(para);
+    const marked = first.match(/^#{1,6}\s+(.+)/);
+    if (marked) return [h(i ? 'h3' : 'h2', {}, reportWords(marked[1])), rest.length ? reportPara(rest) : null];
+    if (!i && !rest.length && first.length <= 80) return h('h2', {}, reportWords(first));
+    if (i && rest.length && first.length <= 40 && !/[.:!?*]$/.test(first) && !/^[-*]\s/.test(first)) return [h('h3', {}, reportWords(first)), reportPara(rest)];
+    return reportPara([first, ...rest]);
   }).flat(Infinity)), shareReport(ev, text));
+}
+// One line of a report, with **bold**, *italic* and web links shown as such.
+const reportWords = (line) => line.split(/(https?:\/\/\S+|\*\*.+?\*\*|\*[^*\s](?:[^*]*[^*\s])?\*)/).map((bit, j) => {
+  if (j % 2 === 0) return bit;
+  if (bit.startsWith('**')) return h('strong', {}, bit.slice(2, -2));
+  return bit.startsWith('*') ? h('em', {}, bit.slice(1, -1)) : ext(bit, bit);
+});
+// A paragraph of a report: lines starting "- " become a bullet list, the rest keep their line breaks.
+function reportPara(lines) {
+  const out = [];
+  for (const line of lines) {
+    const bullet = line.match(/^\s*[-*]\s+(.+)/);
+    const tag = bullet ? 'UL' : 'P';
+    let block = out[out.length - 1];
+    const same = block?.tagName === tag;
+    if (!same) out.push(block = h(tag.toLowerCase()));
+    if (bullet) block.append(h('li', {}, reportWords(bullet[1])));
+    else block.append(...(same ? [h('br')] : []), ...reportWords(line));
+  }
+  return out;
 }
 // The report's text with its headings (###) and bold (**) marks changed for where it is going:
 // WhatsApp's own marks (*bold*, _italic_), or none at all for a plain email.
