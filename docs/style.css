@@ -181,3 +181,5 @@ textarea { font:inherit; padding:8px 10px; border:1px solid var(--line); border-
   .guide .side { display:grid; grid-template-columns:1fr 280px; gap:24px; align-items:start; }
   .guide .item { display:grid; grid-template-columns:280px 1fr; gap:24px; align-items:start; }
 }
+.paid-tick { display:inline-flex; align-items:center; gap:6px; margin:0; color:var(--ink); cursor:pointer; }
+.paid-tick input { width:22px; height:22px; accent-color:var(--green); }
