@@ -110,6 +110,8 @@ Once the event is final, press "Show to players" under the draft and the write-u
 
 At the bottom of the report, "Share this report" has buttons for WhatsApp and Email. Each opens a message with the headline, the opening paragraph and a link to the full report, ready for you to pick who gets it. "Copy full report" copies every word, with headings and bold in WhatsApp's style. Players see these buttons too.
 
+Reports pasted in with `###` headings, `**bold**`, `*italic*` or `- ` bullets show as proper headings, bold, italic and bullet lists.
+
 To switch the sharing on, run `writeup.sql` once in Supabase > SQL Editor. Until then the write-up is kept only on the device you type it on.
 
 ### Nicknames
