@@ -56,6 +56,10 @@ Course stats > Blobs & points counts every hole scored 0 points (a blob), or 1, 
 
 The Partners page starts with a top 10 of who has played with the most different people. It opens on this season, and the box above it changes it to an earlier season, the last 12 months, all time or a start date. It uses the tee-time groups in the app plus the team letters in the old score sheets, which start in September 2020. Letters with more than 4 players (Ryder Cup days, two-team days and mistyped letters) are left out. Below it, each player can see who they have and haven't played with this season.
 
+## Picking the groups
+
+On the organiser's event page, under Tee times, "Suggest groups" puts everyone who has signed up into groups with people they haven't played with. Playing together again this season counts most, then how often they have ever played together, going by the same records as the Partners page. Groups are fourballs, with threeballs first out if the numbers need them. "Try another mix" gives a different suggestion, and nothing is saved until you press "Use these groups". Players already in a tee time stay there unless you untick the box. The box goes once scores are in. It doesn't know the two sides in a Ryder Cup. The rules live in `docs/groups.js`, and nothing in the database needs changing.
+
 ## History and charts
 
 The Results, Player history, Course stats and All-time pages show every round back to 2013, when the Sunshine Tour began, not just rounds entered in the app. They replace the Points by Date, Player History, Score byHole and Hole by Pts tabs of the Charts spreadsheet, and the All Time Appearances sheet. `history.sql` already holds every season's appearances up to 2026; from 2027 the app counts them itself.
