@@ -36,6 +36,14 @@ The Events page and the Organiser page list every event, grouped by season. This
 
 On the organiser's event page, the Tee times section lists every tee time with how many are booked in it. "+ Add a 1st tee time" or "+ Add a 10th tee time" adds one more at the end of that tee. "Remove" takes a tee time away: anyone booked in it moves to "Any time" for you to place, and later groups on the same tee move up one tee time with their players, so the tee times stay evenly spaced. Nothing in the database needs changing for this.
 
+## Sign-up only days (away days and Ryder Cup)
+
+Tick "Sign-up only" when creating an event (or on its organiser's page) and type the cost per player, or leave it empty if there is nothing to pay, as for the Ryder Cup. Players then just press "Sign me up": there is no tee time to pick, and the page shows any cost and a numbered list of who is in. If there is a cost, on the organiser's event page each player has a "Paid" box to tick, with a count of who has paid and the money in and still to come. Only the organiser can see or change the payments. If someone who has paid cancels, they stay listed under "Paid but no longer signed up" until you press "Refunded".
+
+Nearer the day, place players in tee times on the organiser's page as usual, changing the first tee time if the club has moved it. Players see their groups once sign-up is closed.
+
+To switch this on, run `away-days.sql` once in Supabase > SQL Editor.
+
 ## Weekly team games
 
 Each event has a team game, picked on the organiser's event page (or when creating the event). Teams are the tee-time groups, and the results page works out each group's team score from the hole-by-hole Stableford points. The leading group is picked as the team winner by default when finalising.

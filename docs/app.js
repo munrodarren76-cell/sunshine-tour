@@ -355,6 +355,12 @@ async function eventPage(id, tab = null, playerId = null) {
   return resultsView(ev, body);
 }
 
+// Away days and Ryder Cup days: players only sign up, with no tee time to pick. The organiser places them later, and
+// they see their groups once sign-up is closed.
+const signupOnly = (ev) => !!ev.signup_only;
+const costText = (ev) => (Number(ev.cost) > 0 ? money(ev.cost).replace(/\.00$/, '') : '');
+const needsAwaySql = (e) => /signup_only|cost|payments/.test(e?.message || '') ? new Error('Run away-days.sql once in Supabase > SQL Editor first (see the README).') : e;
+
 async function signupView(ev, root) {
   const [plist, bks, partners] = await Promise.all([
     players(), q(db.from('bookings').select('*').eq('event_id', ev.id)), partnerCounts(seasonOf(ev.event_date), ev.id),
@@ -362,6 +368,9 @@ async function signupView(ev, root) {
   const P = byId(plist);
   const mine = bks.find((b) => b.player_id === me.id);
   const open = ev.status === 'open';
+  // Just a list of names, until sign-up is closed and the organiser has put players in tee times.
+  const listOnly = signupOnly(ev) && (open || !bks.some((b) => b.slot != null));
+  const placeText = (b) => (listOnly ? 'signed up' : b.slot == null ? 'booked: any time' : `booked: ${teeLabel(ev, b.slot)}`);
 
   async function book(slot, player) {
     try {
@@ -369,7 +378,7 @@ async function signupView(ev, root) {
       if (existing) await q(db.from('bookings').update({ slot }).eq('id', existing.id));
       else await q(db.from('bookings').insert({ event_id: ev.id, player_id: player.id, slot }));
       me.id = player.id;
-      toast(slot == null ? `${player.name}: any time` : `${player.name}: ${teeLabel(ev, slot)}`);
+      toast(listOnly ? `${player.name}: signed up` : slot == null ? `${player.name}: any time` : `${player.name}: ${teeLabel(ev, slot)}`);
       route();
     } catch (e) { fail(e.message?.includes('full') ? new Error('Sorry, that tee time has just filled up') : e); }
   }
@@ -381,7 +390,7 @@ async function signupView(ev, root) {
       namePicker(plist, (p) => book(slot, p)), h('button', { class: 'ghost', onclick: route }, 'Back'));
   }
   async function cancel(b) {
-    try { await q(db.from('bookings').delete().eq('id', b.id)); me.id = me.id || b.player_id; toast('Booking cancelled'); route(); } catch (e) { fail(e); }
+    try { await q(db.from('bookings').delete().eq('id', b.id)); me.id = me.id || b.player_id; toast(listOnly ? 'Sign-up cancelled' : 'Booking cancelled'); route(); } catch (e) { fail(e); }
   }
   // For a phone that doesn't know the player, or knows someone else: pick from the names booked in,
   // then confirm. Looking a booking up changes nothing.
@@ -391,25 +400,38 @@ async function signupView(ev, root) {
     fill(root, h('p', {}, 'Whose booking do you want to cancel?'), namePicker(booked, (p) => {
       const b = bks.find((x) => x.player_id === p.id);
       fill(root, h('div', { class: 'card' },
-        h('p', { style: 'margin-top:0' }, h('strong', {}, p.name), ' · ', b.slot == null ? 'booked: any time' : `booked: ${teeLabel(ev, b.slot)}`),
+        h('p', { style: 'margin-top:0' }, h('strong', {}, p.name), ' · ', placeText(b)),
         h('div', { class: 'row' }, h('button', { class: 'danger', onclick: () => cancel(b) }, 'Yes, cancel this booking'), back())));
     }), back());
   }
   // Always on show while sign-up is open, so nobody has to hunt for it.
-  const cancelBtn = () => (bks.length ? h('button', { class: 'danger small', onclick: () => (mine ? cancel(mine) : findBooking()) }, 'Cancel my booking') : null);
+  const cancelBtn = () => (bks.length ? h('button', { class: 'danger small', onclick: () => (mine ? cancel(mine) : findBooking()) }, listOnly ? 'Cancel my sign-up' : 'Cancel my booking') : null);
 
   const status = h('div', { class: 'card' });
   if (me.id && P[me.id]) {
     status.append(h('div', { class: 'row spread' },
       h('div', {}, h('strong', {}, P[me.id].name), ' · ',
-        mine ? (mine.slot == null ? 'booked: any time' : `booked: ${teeLabel(ev, mine.slot)}`) : 'not booked yet'),
+        mine ? placeText(mine) : listOnly ? 'not signed up yet' : 'not booked yet'),
       h('button', { class: 'ghost small', onclick: () => { me.id = null; route(); } }, 'Not you?')));
     if (open) status.append(h('div', { class: 'row', style: 'margin-top:8px' },
-      mine?.slot !== null ? h('button', { class: 'ghost small', onclick: () => choose(null) }, 'I can play any time') : null,
+      listOnly ? (mine ? null : h('button', { onclick: () => choose(null) }, 'Sign me up'))
+        : mine?.slot !== null ? h('button', { class: 'ghost small', onclick: () => choose(null) }, 'I can play any time') : null,
       cancelBtn()));
   } else {
-    status.append(h('div', {}, open ? 'Tap a free spot to book. You\'ll be asked for your name the first time.' : 'Sign-up is closed.'));
-    if (open) status.append(h('div', { class: 'row', style: 'margin-top:8px' }, h('button', { class: 'ghost small', onclick: () => choose(null) }, 'I can play any time'), cancelBtn()));
+    status.append(h('div', {}, open ? listOnly ? 'Tap "Sign me up" to put your name down. You\'ll be asked for your name the first time.' : 'Tap a free spot to book. You\'ll be asked for your name the first time.' : 'Sign-up is closed.'));
+    if (open) status.append(h('div', { class: 'row', style: 'margin-top:8px' }, 
+      h('button', { class: listOnly ? '' : 'ghost small', onclick: () => choose(null) }, listOnly ? 'Sign me up' : 'I can play any time'), cancelBtn()));
+  }
+  if (listOnly) {
+    const cost = costText(ev);
+    const names = [...bks].sort((a, b) => a.created_at.localeCompare(b.created_at) || a.id - b.id);
+    return fill(root,
+      h('div', { class: 'card game' }, h('div', {}, cost ? '💷 ' : '📝 ', h('strong', {}, cost ? `${cost} to play` : 'Sign up to play')),
+        h('div', { class: 'muted', style: 'font-size:.9rem;margin-top:4px' },
+          [cost ? 'Sign up here, then pay the organiser to secure your place.' : '', 'There\'s no tee time to pick: the organiser will sort the groups nearer the day.'].filter(Boolean).join(' '))),
+      status,
+      h('div', { class: 'slot' }, h('h3', {}, h('span', {}, 'Signed up'), h('span', { class: 'muted' }, bks.length)),
+        names.length ? names.map((b, i) => h('div', { class: 'seat' + (b.player_id === me.id ? ' me' : '') }, `${i + 1}. ${P[b.player_id]?.name || '?'}`)) : h('div', { class: 'muted' }, 'Nobody yet')));
   }
   if (open) status.append(h('p', { class: 'muted', style: 'margin:.5em 0 0' }, 'Green tags show players you haven\'t played with yet this season.'));
 
@@ -1418,7 +1440,11 @@ async function adminPage(sub, id, extra) {
     groups: h('input', { type: 'number', value: 6, min: 0, max: 26 }),
     tee10: h('input', { type: 'time', value: '09:30' }), groups10: h('input', { type: 'number', value: 0, min: 0, max: 26 }), notes: h('input', { placeholder: 'Optional message for players' }),
     game: gameSelect(DEFAULT_GAME),
+    away: h('input', { type: 'checkbox' }), cost: h('input', { type: 'number', min: 0, step: '0.01', placeholder: 'e.g. 49', style: 'width:7em' }),
   };
+  const costField = h('div', { hidden: true }, h('label', {}, 'Cost per player (£), or leave empty if there\'s nothing to pay'), f.cost,
+    h('p', { class: 'muted', style: 'margin:6px 0 0;font-size:.9rem' }, 'Players won\'t see the tee times below while sign-up is open. You can change them later.'));
+  f.away.addEventListener('change', () => { costField.hidden = !f.away.checked; });
   // The event the organiser is most likely to edit goes first: the soonest one still to come,
   // or the most recent if nothing is booked yet. The new event form sits at the bottom.
   const next = evs.filter((e) => e.event_date >= today()).pop() || evs[0];
@@ -1429,9 +1455,10 @@ async function adminPage(sub, id, extra) {
     try {
       const [row] = await q(db.from('events').insert({ event_date: f.date.value, course: f.course.value.trim() || 'WWGC', title: f.title.value.trim() || null,
         first_tee: f.tee.value, interval_min: Number(f.interval.value), groups: Number(f.groups.value),
-        first_tee_10: f.tee10.value || null, groups_10: Number(f.groups10.value || 0), notes: f.notes.value.trim() || null, team_game: f.game.value }).select());
+        first_tee_10: f.tee10.value || null, groups_10: Number(f.groups10.value || 0), notes: f.notes.value.trim() || null, team_game: f.game.value,
+        ...(f.away.checked ? { signup_only: true, cost: Number(f.cost.value) || null } : {}) }).select());
       toast('Event created'); location.hash = `#/admin/e/${row.id}`;
-    } catch (e) { fail(e); }
+    } catch (e) { fail(needsAwaySql(e)); }
   }
   show(
     h('div', { class: 'row spread' }, h('h1', {}, 'Organiser'), h('div', { class: 'row' },
@@ -1442,6 +1469,7 @@ async function adminPage(sub, id, extra) {
     others.length ? [h('h1', { style: 'margin-top:1.4em' }, 'Other events'), bySeason(others, (e) => eventLink(e))] : null,
     h('div', { class: 'card' }, h('h2', { style: 'margin-top:0' }, 'New event'),
       h('div', { class: 'row' }, h('div', {}, h('label', {}, 'Date'), f.date), h('div', {}, h('label', {}, 'Course'), f.course), h('div', {}, h('label', {}, 'Title'), f.title)),
+      h('label', { style: 'display:flex;gap:8px;align-items:center;color:var(--ink)' }, f.away, 'Sign-up only: no tee times to pick (away days, Ryder Cup)'), costField,
       h('div', { class: 'row' }, h('div', {}, h('label', {}, '1st tee: first time'), f.tee), h('div', {}, h('label', {}, '1st tee: tee times'), f.groups), h('div', {}, h('label', {}, 'Minutes apart'), f.interval)),
       h('div', { class: 'row' }, h('div', {}, h('label', {}, '10th tee: first time'), f.tee10), h('div', {}, h('label', {}, '10th tee: tee times (0 = not used)'), f.groups10)),
       h('label', {}, 'Team game'), f.game,
@@ -1498,10 +1526,11 @@ function loginView() {
 async function adminEvent(id) {
   const [ev] = await q(db.from('events').select('*').eq('id', id));
   if (!ev) return show(h('p', {}, 'Event not found.'));
-  const [plist, bks, scores, results, allScores, cards] = await Promise.all([
+  const [plist, bks, scores, results, allScores, cards, payments] = await Promise.all([
     players(true), q(db.from('bookings').select('*').eq('event_id', id)), q(db.from('scores').select('*').eq('event_id', id)),
     q(db.from('results').select('*').eq('event_id', id)), qAll(() => db.from('scores').select('player_id,total,events!inner(event_date)').lte('events.event_date', ev.event_date).order('id')),
     courseCards().catch(() => ({})),
+    signupOnly(ev) ? q(db.from('payments').select('player_id').eq('event_id', id)) : [],
   ]);
   const P = byId(plist); const R = Object.fromEntries(results.map((r) => [r.player_id, r]));
   const slotOf = Object.fromEntries(bks.map((b) => [b.player_id, b.slot]));
@@ -1532,6 +1561,53 @@ async function adminEvent(id) {
     h('label', {}, 'Event title', titleBox),
     h('label', {}, 'Message for players (leave empty for none)', notesBox),
     h('div', { style: 'margin-top:10px' }, h('button', { class: 'small', onclick: saveWording }, 'Save title and message')));
+
+  // --- sign-up only days: the cost, if there is one, and who has paid
+  const awayBox = h('input', { type: 'checkbox', checked: signupOnly(ev) });
+  const costBox = h('input', { type: 'number', min: 0, step: '0.01', placeholder: 'e.g. 49', style: 'width:7em', value: ev.cost });
+  async function saveAway() {
+    try {
+      await q(db.from('events').update({ signup_only: awayBox.checked, cost: Number(costBox.value) || null }).eq('id', id));
+      toast('Saved'); route();
+    } catch (e) { fail(needsAwaySql(e)); }
+  }
+  const awaySection = h('div', { class: 'card' },
+    h('label', { style: 'display:flex;gap:8px;align-items:center;color:var(--ink)' }, awayBox, 'Sign-up only: no tee times to pick (away days, Ryder Cup)'),
+    h('div', { class: 'row' }, h('label', {}, 'Cost per player (£), empty if nothing to pay ', costBox), h('button', { class: 'small', onclick: saveAway }, 'Save')),
+    signupOnly(ev) ? h('p', { class: 'muted', style: 'margin:.5em 0 0;font-size:.9rem' }, 'Players see their groups once you have placed them in tee times and closed sign-up.') : null);
+  const paid = new Set(payments.map((x) => x.player_id));
+  const takesMoney = signupOnly(ev) && (Number(ev.cost) > 0 || paid.size > 0);
+  const paidLine = h('p', { style: 'margin:.3em 0' });
+  function renderPaid() {
+    const n = bks.filter((b) => paid.has(b.player_id)).length;
+    const cost = Number(ev.cost) || 0;
+    fill(paidLine, h('strong', {}, `${n} of ${bks.length} paid`), cost ? ` · ${money(n * cost)} in, ${money((bks.length - n) * cost)} still to come` : null);
+  }
+  renderPaid();
+  async function setPaid(playerId, on) {
+    if (on) await q(db.from('payments').upsert({ event_id: id, player_id: playerId }, { onConflict: 'event_id,player_id' }));
+    else await q(db.from('payments').delete().eq('event_id', id).eq('player_id', playerId));
+    if (on) paid.add(playerId); else paid.delete(playerId);
+    renderPaid();
+  }
+  function paidTick(playerId) {
+    const box = h('input', { type: 'checkbox', checked: paid.has(playerId) });
+    box.addEventListener('change', async () => {
+      box.disabled = true;
+      try { await setPaid(playerId, box.checked); toast(`${P[playerId]?.name}: ${box.checked ? 'paid' : 'not paid'}`); }
+      catch (e) { box.checked = !box.checked; fail(e); }
+      box.disabled = false;
+    });
+    return h('label', { class: 'paid-tick' }, box, 'Paid');
+  }
+  // Paid and then cancelled: kept in view until the organiser has dealt with the money.
+  const paidGone = [...paid].filter((p) => !bks.some((b) => b.player_id === p));
+  const paidGoneBox = paidGone.length ? h('div', { class: 'card' }, h('strong', {}, 'Paid but no longer signed up'),
+    paidGone.map((p) => h('div', { class: 'row spread', style: 'margin-top:8px' }, h('span', {}, P[p]?.name || '?'),
+      h('button', { class: 'ghost small', onclick: async () => {
+        if (!confirm(`Clear ${P[p]?.name}'s payment? Do this once you have refunded them.`)) return;
+        try { await setPaid(p, false); route(); } catch (e) { fail(e); }
+      } }, 'Refunded')))) : null;
 
   // --- hide or reveal results
   async function setHidden(hide) {
@@ -1638,7 +1714,7 @@ async function adminEvent(id) {
       toast('Start list picture downloaded – attach it in WhatsApp');
     } catch (e) { fail(e); }
   }
-  const shareSignup = () => sendText(`Sunshine 🌞 Tour sign-up for ${ev.title ? ev.title + ', ' : ''}${fmtDate(ev.event_date)} at ${ev.course}. Team game: ${teamGame(ev.team_game).name}. Pick your tee time here:\n${signupLink}`, 'Sign-up link');
+  const shareSignup = () => sendText(`Sunshine 🌞 Tour sign-up for ${ev.title ? ev.title + ', ' : ''}${fmtDate(ev.event_date)} at ${ev.course}.${signupOnly(ev) ? `${costText(ev) ? ` It's ${costText(ev)}, payable to the organiser to secure your place.` : ''} Sign up here:` : ` Team game: ${teamGame(ev.team_game).name}. Pick your tee time here:`}\n${signupLink}`, 'Sign-up link');
 
   // --- the night-before send-out: an email with the start list as a table, and a WhatsApp
   // message to go with the start list picture. Built from the team game, the week's skins
@@ -1791,7 +1867,7 @@ async function adminEvent(id) {
     sel.addEventListener('change', async () => {
       try { await q(db.from('bookings').update({ slot: sel.value === '' ? null : Number(sel.value) }).eq('id', b.id)); route(); } catch (e) { fail(e); route(); }
     });
-    return h('tr', {}, h('td', {}, P[b.player_id]?.name), h('td', {}, sel),
+    return h('tr', {}, h('td', {}, P[b.player_id]?.name, takesMoney ? h('div', { style: 'margin-top:4px' }, paidTick(b.player_id)) : null), h('td', {}, sel),
       h('td', {}, h('button', { class: 'danger small', onclick: async () => { try { await q(db.from('bookings').delete().eq('id', b.id)); route(); } catch (e) { fail(e); } } }, 'Remove')));
   });
   const addSel = h('select', {}, h('option', { value: '' }, 'Add a player…'),
@@ -1847,10 +1923,19 @@ async function adminEvent(id) {
     return h('tr', {}, h('td', {}, teeLabel(ev, s)), h('td', {}, `Group ${LETTERS[s]}`), h('td', { class: 'muted' }, n ? `${n} booked` : 'empty'),
       h('td', {}, h('button', { class: 'danger small', onclick: () => removeTeeTime(s) }, 'Remove')));
   });
+  // A sign-up only day is often set up before the club has confirmed the times, so they can be changed.
+  const firstTeeBox = h('input', { type: 'time', value: ev.first_tee });
+  const gapBox = h('input', { type: 'number', min: 1, max: 30, style: 'width:5em', value: ev.interval_min });
+  async function saveTimes() {
+    if (!firstTeeBox.value || !(Number(gapBox.value) > 0)) return toast('Enter a first tee time and the minutes apart');
+    try { await q(db.from('events').update({ first_tee: firstTeeBox.value, interval_min: Number(gapBox.value) }).eq('id', id)); toast('Tee times saved'); route(); } catch (e) { fail(e); }
+  }
   const teeTimesSection = [
     h('h2', {}, `Tee times (${total})`),
     h('div', { class: 'row' }, h('button', { class: 'small', onclick: () => addTeeTime(false) }, '+ Add a 1st tee time'),
       h('button', { class: 'ghost small', onclick: () => addTeeTime(true) }, '+ Add a 10th tee time')),
+    signupOnly(ev) ? h('div', { class: 'row', style: 'margin-top:8px' }, h('label', {}, 'First tee time ', firstTeeBox), h('label', {}, 'Minutes apart ', gapBox),
+      h('button', { class: 'small', onclick: saveTimes }, 'Save times')) : null,
     h('table', { style: 'margin-top:8px' }, h('tbody', {}, teeRows)),
   ];
 
@@ -1925,6 +2010,13 @@ async function adminEvent(id) {
     } catch (e) { fail(e); }
   }
 
+  const bookingsSection = [
+    h('h2', {}, `${signupOnly(ev) ? 'Signed up' : 'Bookings'} (${bks.length})`),
+    takesMoney ? [paidLine, paidGoneBox] : null,
+    h('div', { class: 'row' }, addSel, addSlot, h('button', { class: 'small', onclick: addBooking }, 'Add')),
+    h('table', { style: 'margin-top:8px' }, h('tbody', {}, bookingRows)),
+  ];
+
   show(
     h('a', { href: '#/admin' }, '← All events'),
     h('h1', {}, ev.title || ev.course), h('div', { class: 'muted' }, `${fmtDate(ev.event_date)} · ${ev.course} · 1st tee from ${ev.first_tee}${ev.groups_10 ? `, 10th tee from ${ev.first_tee_10 || ev.first_tee}` : ''}, every ${ev.interval_min} min`),
@@ -1932,12 +2024,9 @@ async function adminEvent(id) {
       h('a', { class: 'btn ghost', href: `#/e/${id}` }, 'Players\' view'), h('a', { class: 'btn ghost', href: `#/admin/w/${id}` }, '💷 Winnings and skins'), h('a', { class: 'btn ghost', href: `#/admin/r/${id}` }, '📝 Write-up')),
     h('div', { class: 'row' }, h('span', {}, 'Team game:'), gameSel),
     wordingSection,
-    sendoutSection,
-    hideSection,
-    teeTimesSection,
-    h('h2', {}, `Bookings (${bks.length})`),
-    h('div', { class: 'row' }, addSel, addSlot, h('button', { class: 'small', onclick: addBooking }, 'Add')),
-    h('table', { style: 'margin-top:8px' }, h('tbody', {}, bookingRows)),
+    awaySection,
+    // On a sign-up only day the sign-ups and payments are what the organiser comes for, so they go first.
+    signupOnly(ev) ? [bookingsSection, teeTimesSection, sendoutSection, hideSection] : [sendoutSection, hideSection, teeTimesSection, bookingsSection],
     h('h2', {}, `Scores and results (${scores.length})`),
     ev.status === 'final' ? h('p', { class: 'flag' }, 'This event is final. Finalising again recalculates from the handicaps before this event.') : null,
     scores.length ? [
