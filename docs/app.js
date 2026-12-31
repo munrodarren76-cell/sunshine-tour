@@ -320,14 +320,45 @@ function eventPhotos(ev) {
 // The write-up the organiser has shown to players, once the event is final. It is a copy kept with
 // the event's other messages to players (events.sendout), so changing the draft doesn't change it.
 const playersReport = (ev) => (ev.status === 'final' && !resultsHidden(ev) && ev.sendout?.report) || '';
-function reportView(text, root) {
+function reportView(ev, text, root) {
   fill(root, h('div', { class: 'card writeup' }, text.trim().split(/\n\s*\n/).map((para, i) => {
     // The headline and each section's title ("Team Game", "Skins"…) stand out from the text.
     const [first, ...rest] = para.split('\n');
     if (!i && !rest.length && first.length <= 80) return h('h2', {}, first);
     if (i && rest.length && first.length <= 40 && !/[.:!?]$/.test(first)) return [h('h3', {}, first), writeUp(rest.join('\n'))];
     return writeUp(para);
-  }).flat(Infinity)));
+  }).flat(Infinity)), shareReport(ev, text));
+}
+// The report's text with its headings (###) and bold (**) marks changed for where it is going:
+// WhatsApp's own marks (*bold*, _italic_), or none at all for a plain email.
+const reportMarks = (text, whatsApp) => text.trim().split('\n').map((line) => {
+  const heading = /^#{1,6}\s+/.test(line);
+  const plain = line.replace(/^#{1,6}\s+/, '');
+  if (heading) return whatsApp ? `*${plain.replace(/\*/g, '')}*` : plain.replace(/\*/g, '');
+  return plain.replace(/\*\*(.+?)\*\*|\*([^*\s](?:[^*]*[^*\s])?)\*/g, (_, bold, it) => (whatsApp ? (bold ? `*${bold}*` : `_${it}_`) : bold || it));
+}).join('\n');
+// Email and WhatsApp open with the headline, the opening paragraph and a link to the rest. A whole
+// report is too long for some email apps to accept from a link, so that has its own copy button.
+function shareReport(ev, text) {
+  const link = `${location.origin}${location.pathname}#/e/${ev.id}/report`;
+  const [headline, intro] = text.trim().split(/\n\s*\n/);
+  const teaser = (whatsApp) => {
+    const top = reportMarks(headline, whatsApp).trim();
+    const first = whatsApp && !/^\*.*\*$/.test(top) && !top.includes('\n') && top.length <= 80 ? `*${top}*` : top;
+    return [first, intro ? reportMarks(intro, whatsApp) : null, `Read the full report: ${link}`].filter(Boolean).join('\n\n');
+  };
+  const subject = `Sunshine Tour report: ${ev.title || ev.course}, ${fmtDate(ev.event_date)}`;
+  const mail = `mailto:?subject=${encodeURIComponent(subject)}&body=${encodeURIComponent(teaser(false).replace(/\r?\n/g, '\r\n'))}`;
+  async function copyAll() {
+    try { await navigator.clipboard.writeText(reportMarks(text, true)); toast('Full report copied – paste it into WhatsApp'); }
+    catch { toast('Couldn\'t copy. Select the text and copy it instead.'); }
+  }
+  return h('div', { class: 'card' }, h('h2', { style: 'margin-top:0' }, 'Share this report'),
+    h('div', { class: 'row' },
+      h('a', { class: 'btn', href: `https://wa.me/?text=${encodeURIComponent(teaser(true))}`, target: '_blank', rel: 'noopener' }, '💬 WhatsApp'),
+      h('a', { class: 'btn', href: mail }, '✉️ Email'),
+      h('button', { class: 'ghost', onclick: copyAll }, '📋 Copy full report')),
+    h('p', { class: 'muted', style: 'font-size:.9rem;margin-bottom:0' }, 'WhatsApp and Email send the opening and a link to the full report.'));
 }
 
 async function eventPage(id, tab = null, playerId = null) {
@@ -346,7 +377,7 @@ async function eventPage(id, tab = null, playerId = null) {
   const title = [h('h1', {}, ev.title || 'Sunshine Tour'), h('div', { class: 'muted' }, `${fmtDate(ev.event_date)} · ${ev.course}`)];
   const body = h('div');
   // The report comes straight after the title, with any photos below it.
-  if (tab === 'report') { show(title, tabs, body, eventPhotos(ev)); return reportView(report, body); }
+  if (tab === 'report') { show(title, tabs, body, eventPhotos(ev)); return reportView(ev, report, body); }
   show(title, eventPhotos(ev), ev.notes ? h('p', {}, ev.notes) : null, tabs, body);
   if (tab === 'signup') return signupView(ev, body);
   if (tab === 'score') return scoreView(ev, body, playerId);
