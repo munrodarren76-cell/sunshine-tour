@@ -108,6 +108,8 @@ On the organiser's event page, "📝 Write-up" drafts the weekly report from the
 
 Once the event is final, press "Show to players" under the draft and the write-up becomes the first thing players see when they open the event, on a Report tab. They get a copy of the draft as it was when you pressed the button, so later changes only show after "Update players' report". "Take it down" removes it. A finished event without a report opens on its results. The copy is kept in the event's `sendout` column (see `sendout.sql`), so there is nothing new to run.
 
+At the bottom of the report, "Share this report" has buttons for WhatsApp and Email. Each opens a message with the headline, the opening paragraph and a link to the full report, ready for you to pick who gets it. "Copy full report" copies every word, with headings and bold in WhatsApp's style. Players see these buttons too.
+
 To switch the sharing on, run `writeup.sql` once in Supabase > SQL Editor. Until then the write-up is kept only on the device you type it on.
 
 ### Nicknames
