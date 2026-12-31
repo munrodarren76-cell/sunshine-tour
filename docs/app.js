@@ -7,6 +7,7 @@ import { buildWriteUp, holeScore, mergeWords } from './writeup.js';
 import { HONOURS, REPORTS, RYDER_STATS_SHEET, RYDER_SCORE, RYDER_CUP, SUMMER_TOURS, GALLERY, SPREADSHEETS, MONEY_LIST_URL, sheet, drive } from './archive.js';
 import { CALENDAR } from './calendar.js';
 import { displayName } from './writeup.js';
+import { pairHistory, pickGroups } from './groups.js';
 
 const db = createClient(SUPABASE_URL, SUPABASE_ANON_KEY);
 const app = document.getElementById('app');
@@ -802,8 +803,8 @@ async function divisionsView(ev, root) {
 // Every group on record as { date, names }: the old score sheets (groups were noted from
 // September 2020) plus the app. In the sheets, more than 4 players under one letter is a
 // Ryder Cup or two-team day, or a mistyped letter, so it doesn't show who played together.
-async function partnerGroups(plist) {
-  const [rounds, app] = await Promise.all([allRounds(), appGroups('2013-01-01', today())]);
+async function partnerGroups(plist, excludeEventId) {
+  const [rounds, app] = await Promise.all([allRounds(), appGroups('2013-01-01', today(), excludeEventId)]);
   const old = new Map();
   for (const r of rounds) {
     if (r.live || !r.team) continue;
@@ -1495,6 +1496,78 @@ function loginView() {
     h('div', { style: 'margin-top:10px' }, h('button', { onclick: go }, 'Log in'))));
 }
 
+// The organiser's "Pick the groups" box: suggests groups of players who haven't played together, and
+// changes nothing until "Use these groups" is pressed. Gone once scores are in, as the team game
+// is worked out from the groups.
+function pickSection(ev, plist, bks, scores) {
+  if (ev.status === 'final' || scores.length || !bks.length) return null;
+  const P = byId(plist);
+  const placed = bks.filter((b) => b.slot != null && b.slot < totalSlots(ev));
+  const keepBox = h('input', { type: 'checkbox', checked: placed.length > 0 });
+  const out = h('div');
+  let pairs = null;
+  async function pick(btn) {
+    btn.disabled = true;
+    try {
+      if (!pairs) {
+        const idOf = Object.fromEntries(plist.map((p) => [p.name, p.id]));
+        const groups = await partnerGroups(plist, ev.id);
+        pairs = pairHistory(groups.map((g) => ({ date: g.date, ids: g.names.map((n) => idOf[n]).filter(Boolean) })), seasonRange(seasonOf(ev.event_date))[0]);
+      }
+      const staying = keepBox.checked ? placed : [];
+      const moving = bks.filter((b) => !staying.includes(b));
+      if (!moving.length) return fill(out, h('p', { class: 'flag' }, 'Everyone is already in a tee time. Untick the box above to pick all the groups afresh.'));
+      const fixed = {};
+      for (const b of staying) (fixed[b.slot] ||= []).push(b.player_id);
+      const groups = pickGroups(moving.map((b) => b.player_id), slotsInTeeOrder(ev), pairs, fixed);
+      if (!groups) {
+        const short = Math.ceil(bks.length / 4) - totalSlots(ev);
+        return fill(out, h('p', { class: 'flag' }, `${bks.length} players need ${short} more tee time${short === 1 ? '' : 's'}. Add ${short === 1 ? 'it' : 'them'} above, then pick the groups.`));
+      }
+      suggest(groups, moving);
+    } catch (e) { fail(e); } finally { btn.disabled = false; }
+  }
+  function suggest(groups, moving) {
+    const slots = slotsInTeeOrder(ev).filter((s) => groups[s]);
+    const pairsIn = (ids) => ids.flatMap((a, i) => ids.slice(i + 1).map((b) => [a, b]));
+    const all = slots.flatMap((s) => pairsIn(groups[s]));
+    const again = all.filter(([a, b]) => pairs.season(a, b)).length;
+    const never = all.filter(([a, b]) => !pairs.ever(a, b)).length;
+    const name = (id) => P[id]?.name || '?';
+    fill(out,
+      h('p', {}, h('strong', {}, again ? `${again} of ${all.length} pairings have already played together this season.` : 'Nobody is with anyone they have already played with this season.'),
+        ` ${never} of the ${all.length} pairings have no round together on record.`),
+      slots.map((s) => {
+        const seen = pairsIn(groups[s]).filter(([a, b]) => pairs.season(a, b));
+        return h('div', { class: 'slot' }, h('h3', {}, h('span', {}, teeLabel(ev, s)), h('span', { class: 'muted' }, `Group ${groupLetter(ev, s)}`)),
+          h('div', {}, groups[s].map(name).join(', ')),
+          seen.length ? h('div', { class: 'muted', style: 'font-size:.9rem;margin-top:4px' }, `Played together this season: ${seen.map(([a, b]) => `${name(a)} and ${name(b)}`).join('; ')}`) : null);
+      }),
+      h('div', { class: 'row', style: 'margin-top:10px' }, h('button', { onclick: (e) => use(groups, moving, e.currentTarget) }, 'Use these groups'),
+        h('button', { class: 'ghost', onclick: (e) => pick(e.currentTarget) }, 'Try another mix')));
+  }
+  async function use(groups, moving, btn) {
+    const moved = moving.filter((b) => b.slot != null);
+    if (moved.length && !confirm(`This replaces the tee times of ${moved.length} player${moved.length === 1 ? '' : 's'} already placed. Carry on?`)) return;
+    btn.disabled = true;
+    const ids = new Set(moving.map((b) => b.player_id));
+    try {
+      // Empty the tee times first, as the database won't let one hold more than 4 even for a moment.
+      if (moved.length) await q(db.from('bookings').update({ slot: null }).in('id', moved.map((b) => b.id)));
+      for (const [s, group] of Object.entries(groups)) {
+        const joining = group.filter((p) => ids.has(p));
+        if (joining.length) await q(db.from('bookings').update({ slot: Number(s) }).eq('event_id', ev.id).in('player_id', joining));
+      }
+      toast('Groups saved');
+    } catch (e) { fail(new Error(`Not all the groups were saved: ${e.message || e}. Anyone left on "Any time" still needs placing.`)); }
+    route();
+  }
+  return h('div', { class: 'card' }, h('h3', { style: 'margin-top:0' }, '🔀 Pick the groups'),
+    h('p', { class: 'muted', style: 'margin-top:0' }, 'Puts players with people they haven\'t played with this season, then people they have played with least. Nothing changes until you press "Use these groups", and you can still move anyone afterwards.'),
+    placed.length ? h('label', { style: 'display:flex;gap:8px;align-items:center;color:var(--ink)' }, keepBox, `Keep the ${placed.length} already in a tee time where they are`) : null,
+    h('div', { class: 'row', style: 'margin-top:8px' }, h('button', { onclick: (e) => pick(e.currentTarget) }, 'Suggest groups')), out);
+}
+
 async function adminEvent(id) {
   const [ev] = await q(db.from('events').select('*').eq('id', id));
   if (!ev) return show(h('p', {}, 'Event not found.'));
@@ -1852,6 +1925,7 @@ async function adminEvent(id) {
     h('div', { class: 'row' }, h('button', { class: 'small', onclick: () => addTeeTime(false) }, '+ Add a 1st tee time'),
       h('button', { class: 'ghost small', onclick: () => addTeeTime(true) }, '+ Add a 10th tee time')),
     h('table', { style: 'margin-top:8px' }, h('tbody', {}, teeRows)),
+    pickSection(ev, plist, bks, scores),
   ];
 
   // --- results and handicaps
