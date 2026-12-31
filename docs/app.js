@@ -1449,10 +1449,28 @@ async function appearancesPage() {
 
 async function handicapsPage() {
   const plist = (await players(true)).filter((p) => p.active);
+  // Tap a column heading to sort by it; tap it again to turn the order round. Starts in name order.
+  let sort = 'name', asc = true;
+  const sortBy = (k) => { asc = sort === k ? !asc : true; sort = k; render(); };
+  const root = h('div');
+  const none = (p) => p.handicap == null;
+  function render() {
+    const way = asc ? 1 : -1;
+    const byName = (a, b) => a.name.localeCompare(b.name);
+    // Plus handicaps are stored as negatives, so they come out lowest. Level players go by name, and
+    // anyone without a handicap stays at the bottom whichever way round the list is.
+    const list = [...plist].sort(sort === 'name' ? (a, b) => way * byName(a, b)
+      : (a, b) => none(a) - none(b) || way * (Number(a.handicap) - Number(b.handicap)) || byName(a, b));
+    const th = (k, label, cls) => h('th', { class: cls, 'aria-sort': sort === k ? (asc ? 'ascending' : 'descending') : null },
+      h('a', { href: 'javascript:void 0', onclick: () => sortBy(k) }, label + (sort === k ? (asc ? ' ▲' : ' ▼') : '')));
+    fill(root, h('table', {}, h('thead', {}, h('tr', {}, th('name', 'Player'), th('handicap', 'Handicap', 'num'))),
+      h('tbody', {}, list.map((p) => h('tr', { class: p.id === me.id ? 'me' : '' }, h('td', {}, p.name), h('td', { class: 'num' }, formatHandicap(p.handicap)))))));
+  }
   show(h('h1', {}, 'Handicaps'),
     h('p', {}, h('a', { href: '#/handicaps/review' }, '2026 End of Season Handicap Review'), h('span', { class: 'muted' }, ' – where handicaps are assessed ahead of the new season.')),
-    h('table', {}, h('thead', {}, h('tr', {}, h('th', {}, 'Player'), h('th', { class: 'num' }, 'Handicap'))),
-      h('tbody', {}, plist.map((p) => h('tr', { class: p.id === me.id ? 'me' : '' }, h('td', {}, p.name), h('td', { class: 'num' }, formatHandicap(p.handicap)))))));
+    h('p', { class: 'muted' }, 'Tap Handicap to list players from lowest to highest. Tap it again to turn the order round, or tap Player to go back to A to Z.'),
+    root);
+  render();
 }
 
 // The two pages of files/2026-handicap-review.pdf as pictures. They slide sideways on a phone.
