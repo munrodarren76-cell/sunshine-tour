@@ -483,6 +483,11 @@ async function scoreView(ev, root, playerId = null) {
     const holes = prev ? [...prev.holes] : Array(18).fill(null);
     const pin = { ...(prev?.pin || {}) };
     const pinBox = (hole) => {
+      if (spot?.shoes) {
+        const n = h('input', { type: 'number', min: 0, max: 200, step: 'any', inputmode: 'decimal', 'aria-label': `Hole ${hole} shoes from the pin`, style: 'width:4.5em', value: pin[hole] != null ? pinShoes(pin[hole]) : '' });
+        n.addEventListener('input', () => { if (n.value === '') delete pin[hole]; else pin[hole] = shoesToPin(Math.max(0, Number(n.value))); });
+        return h('div', { class: 'muted', style: 'grid-column:1 / -1;font-size:.9rem' }, '🎯 On the green in two? Shoes from the pin: ', n, ' 👞');
+      }
       const v = pin[hole] != null ? pinCm(pin[hole]) : null;
       const m = h('input', { type: 'number', min: 0, max: 99, inputmode: 'numeric', 'aria-label': `Hole ${hole} metres from the pin`, style: 'width:4.5em', value: v != null ? Math.floor(v / 100) : '' });
       const cm = h('input', { type: 'number', min: 0, max: 99, inputmode: 'numeric', 'aria-label': `Hole ${hole} centimetres from the pin`, style: 'width:4.5em', value: v != null ? v % 100 : '' });
@@ -643,6 +648,12 @@ const par3Holes = (cards, course) => (cards[course]?.par || []).map((p, i) => (N
 const pinCm = (inches) => Math.round(Number(inches) * 2.54);
 const cmToPin = (cm) => Math.round((cm / 2.54) * 10000) / 10000;
 const fmtPin = (inches) => { const cm = pinCm(inches); return `${Math.floor(cm / 100)}m ${cm % 100}cm`; };
+// For days with no tape measures (shoes: true in SPOT_PRIZES), distances are counted in shoes.
+// A shoe is stored as 12 inches, whatever its size, so the numbers come back just as typed.
+const SHOE_INCHES = 12;
+const pinShoes = (inches) => Math.round((Number(inches) / SHOE_INCHES) * 10) / 10;
+const shoesToPin = (n) => Math.round(n * 10) / 10 * SHOE_INCHES;
+const fmtShoes = (inches) => { const n = pinShoes(inches); return `${n} shoe${n === 1 ? '' : 's'}`; };
 const ordinal = (n) => n + (['th', 'st', 'nd', 'rd'][(n % 100 - 20) % 10] || ['th', 'st', 'nd', 'rd'][n % 100] || 'th');
 function divisionPrizes(ids, S, P, ntp, par3s, hc) {
   // No countback: equal points share the position (two on 40 are joint 1st, the next is 3rd).
@@ -670,7 +681,7 @@ function divisionPrizes(ids, S, P, ntp, par3s, hc) {
 
 // Events with spot prizes for the whole field: nearest the pin in two shots, and longest drive.
 const SPOT_PRIZES = {
-  '2026-12-31': { title: 'Bert\'s spot prizes', pinInTwo: [1, 6, 10, 14, 18], longestDrive: [15],
+  '2026-12-31': { title: 'Bert\'s spot prizes', pinInTwo: [1, 6, 10, 14, 18], longestDrive: [15], shoes: true,
     rule: 'You can win more than one, but you must stay for the presentation to win a prize.' },
 };
 const holeList = (holes) => `hole${holes.length > 1 ? 's' : ''} ${holes.length > 1 ? `${holes.slice(0, -1).join(', ')} and ${holes[holes.length - 1]}` : holes[0]}`;
@@ -715,10 +726,12 @@ async function spotPrizesView(ev, root) {
       h('button', { class: 'ghost small', onclick: () => wrap.classList.toggle('present') }, 'Big screen')),
     intro,
     h('h2', {}, 'Nearest the pin in two'),
-    h('p', { class: 'muted', style: 'margin-top:0' }, 'If you\'re on the green in two, enter your distance from the pin with your score.'),
+    h('p', { class: 'muted', style: 'margin-top:0' }, spot.shoes
+      ? 'No tape measures today, so measure in shoes 👞: if you\'re on the green in two, count the shoes from your ball to the pin, heel to toe, and enter the number with your score. Halves are fine, like 6.5.'
+      : 'If you\'re on the green in two, enter your distance from the pin with your score.'),
     h('table', {}, h('thead', {}, h('tr', {}, h('th', {}, 'Hole'), h('th', {}, 'Nearest'), h('th', {}, '2nd'), h('th', {}, '3rd'))),
       h('tbody', {}, pins.map((r) => h('tr', {}, h('td', {}, r.hole), [0, 1, 2].map((k) => h('td', {}, r.list[k]
-        ? [r.winners.includes(r.list[k].id) ? h('strong', {}, `🏅 ${P[r.list[k].id].name}`) : P[r.list[k].id].name, ' ', h('span', { class: 'muted' }, fmtPin(r.list[k].d))] : '')))))),
+        ? [r.winners.includes(r.list[k].id) ? h('strong', {}, `🏅 ${P[r.list[k].id].name}`) : P[r.list[k].id].name, ' ', h('span', { class: 'muted' }, (spot.shoes ? fmtShoes : fmtPin)(r.list[k].d))] : '')))))),
     pins.some((r) => r.picked) ? h('p', {}, 'Picked by the organiser: ', pins.filter((r) => r.picked).map((r) => `hole ${r.hole}, ${names(r)}`).join(' · ')) : null,
     h('h2', {}, 'Longest drive'),
     drives.map((r) => h('p', {}, `Hole ${r.hole}: `, r.winners.length ? h('strong', {}, `🏅 ${names(r)}`) : h('span', { class: 'muted' }, 'no winner recorded yet'))),
