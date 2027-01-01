@@ -85,14 +85,17 @@ const Recogniser = () => window.SpeechRecognition || window.webkitSpeechRecognit
 export const canListen = () => !!Recogniser();
 
 // What to tell a player whose phone refused. Safari says service-not-allowed when Apple's speech
-// service is off or unavailable (Dictation switched off, or an app opened from a home screen icon),
-// and not-allowed when it is the microphone itself that is blocked.
-export function refusedAdvice(error, nav = navigator) {
+// service is the problem, and not-allowed when it is the microphone itself that is blocked. Its
+// wording (detail) tells the two service problems apart: "permission check has failed" means Speech
+// Recognition is switched off for Safari, and "not available" usually means Dictation is off.
+export function refusedAdvice(error, detail = '', nav = navigator) {
   const ua = nav.userAgent || '';
   const apple = /iPhone|iPad|iPod/.test(ua) || (/Macintosh/.test(ua) && nav.maxTouchPoints > 1);
   if (!apple) return ['This phone isn’t letting the app use the microphone.', 'Tap the icon next to the web address, allow the microphone, then try again.'];
   if (nav.standalone) return ['Calling out scores may not work from a home screen icon on an iPhone.', 'Open the trial link in Safari instead.'];
   if (/CriOS|FxiOS|EdgiOS|GSA\//.test(ua)) return ['This browser isn’t letting the app listen.', 'Open the trial link in Safari instead.'];
+  if (error === 'service-not-allowed' && /permission/i.test(detail)) return ['Speech Recognition is switched off for Safari on this iPhone.',
+    'Go to Settings > Privacy & Security > Speech Recognition and switch Safari on. Then come back to Safari, reload this page and try again.'];
   if (error === 'service-not-allowed') return ['Your iPhone’s speech service isn’t available, which usually means Dictation is switched off.',
     'Go to Settings > General > Keyboard and turn on Enable Dictation, then come back to Safari and try again. Already on? Restart the phone, and if it still refuses, send Darren a screenshot of this.'];
   return ['Your iPhone is blocking the microphone for this page.',

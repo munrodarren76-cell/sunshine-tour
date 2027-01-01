@@ -646,7 +646,7 @@ function voicePanel(holes, grid, onChange) {
       typed, h('button', {}, 'Fill in')));
   const problem = (error, detail) => {
     const blocked = error === 'not-allowed' || error === 'service-not-allowed';
-    const [why, fix] = blocked ? refusedAdvice(error) : [];
+    const [why, fix] = blocked ? refusedAdvice(error, detail) : [];
     fill(said, h('div', { class: 'flag' }, blocked ? [h('strong', {}, why), ' ', fix]
       : error === 'network' ? 'Calling out scores needs a signal. Try again, or tap your points in.'
       : 'Didn’t hear anything. Try again closer to the phone, or use the keyboard’s microphone below.'),
