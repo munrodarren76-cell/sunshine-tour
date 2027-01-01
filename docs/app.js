@@ -7,7 +7,7 @@ import { buildWriteUp, holeScore, mergeWords } from './writeup.js';
 import { HONOURS, REPORTS, RYDER_STATS_SHEET, RYDER_SCORE, RYDER_CUP, SUMMER_TOURS, GALLERY, SPREADSHEETS, MONEY_LIST_URL, sheet, drive } from './archive.js';
 import { CALENDAR } from './calendar.js';
 import { displayName } from './writeup.js';
-import { parseCalls, applyCalls, listen, canListen } from './voice.js';
+import { parseCalls, applyCalls, listen, canListen, refusedAdvice } from './voice.js';
 
 const db = createClient(SUPABASE_URL, SUPABASE_ANON_KEY);
 const app = document.getElementById('app');
@@ -641,15 +641,19 @@ function voicePanel(holes, grid, onChange) {
 
   const typed = h('input', { type: 'text', autocomplete: 'off', placeholder: 'two three blob…', 'aria-label': 'Scores from your keyboard microphone' });
   const keyboard = h('details', { open: !canListen() }, h('summary', {}, 'Use the keyboard’s microphone instead'),
-    h('p', { class: 'muted' }, 'Tap the box, tap the microphone on your phone’s keyboard, call out your scores, then press Fill in.'),
+    h('p', { class: 'muted' }, 'Tap the box, tap the microphone on your phone’s keyboard, call out your scores, then press Fill in. No microphone on an iPhone keyboard? Turn on Enable Dictation in Settings > General > Keyboard.'),
     h('form', { class: 'row', onsubmit: (e) => { e.preventDefault(); if (typed.value.trim()) { take(typed.value.trim()); typed.value = ''; typed.blur(); } } },
       typed, h('button', {}, 'Fill in')));
-  const problem = (error) => {
+  const problem = (error, detail) => {
     const blocked = error === 'not-allowed' || error === 'service-not-allowed';
-    fill(said, h('div', { class: 'flag' }, blocked ? 'This phone isn’t letting the app use the microphone. You can allow it in your browser’s settings, or use the keyboard’s microphone below.'
+    const [why, fix] = blocked ? refusedAdvice(error) : [];
+    fill(said, h('div', { class: 'flag' }, blocked ? [h('strong', {}, why), ' ', fix]
       : error === 'network' ? 'Calling out scores needs a signal. Try again, or tap your points in.'
-      : 'Didn’t hear anything. Try again closer to the phone, or use the keyboard’s microphone below.'));
+      : 'Didn’t hear anything. Try again closer to the phone, or use the keyboard’s microphone below.'),
+      // For screenshots: says exactly what the phone objected to.
+      h('div', { class: 'muted', style: 'font-size:.85rem' }, `Phone’s reason: ${error}${detail ? ` (${detail})` : ''}`));
     keyboard.open = true;
+    said.scrollIntoView({ block: 'center' });
   };
   mic.addEventListener('click', () => {
     if (listening) { listening.stop(); mic.textContent = 'Working it out…'; return; }
@@ -657,7 +661,7 @@ function voicePanel(holes, grid, onChange) {
     fill(said, h('div', { class: 'muted' }, named ? `Call out the points for hole ${named}.` : 'Call out your points now.'));
     listening = listen({
       onText: (t) => fill(said, h('div', { class: 'muted' }, `“${t}”`)),
-      onDone: ({ text, error }) => { idle(); text ? take(text) : problem(error); },
+      onDone: ({ text, error, detail }) => { idle(); text ? take(text) : problem(error, detail); },
     });
   });
   idle();

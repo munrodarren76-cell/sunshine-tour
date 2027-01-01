@@ -84,12 +84,28 @@ export function bestGuess(list) {
 const Recogniser = () => window.SpeechRecognition || window.webkitSpeechRecognition;
 export const canListen = () => !!Recogniser();
 
+// What to tell a player whose phone refused. Safari says service-not-allowed when Apple's speech
+// service is off or unavailable (Dictation switched off, or an app opened from a home screen icon),
+// and not-allowed when it is the microphone itself that is blocked.
+export function refusedAdvice(error, nav = navigator) {
+  const ua = nav.userAgent || '';
+  const apple = /iPhone|iPad|iPod/.test(ua) || (/Macintosh/.test(ua) && nav.maxTouchPoints > 1);
+  if (!apple) return ['This phone isn’t letting the app use the microphone.', 'Tap the icon next to the web address, allow the microphone, then try again.'];
+  if (nav.standalone) return ['Calling out scores may not work from a home screen icon on an iPhone.', 'Open the trial link in Safari instead.'];
+  if (/CriOS|FxiOS|EdgiOS|GSA\//.test(ua)) return ['This browser isn’t letting the app listen.', 'Open the trial link in Safari instead.'];
+  if (error === 'service-not-allowed') return ['Your iPhone’s speech service isn’t available, which usually means Dictation is switched off.',
+    'Go to Settings > General > Keyboard and turn on Enable Dictation. Then come back to Safari and try again.'];
+  return ['Your iPhone is blocking the microphone for this page.',
+    'Go to Settings > Apps > Safari > Microphone (on older iPhones, Settings > Safari > Microphone) and choose Allow. Then reload this page and try again.'];
+}
+
 const QUIET = 3000;      // stop this long after the last word
 const NOTHING = 10000;   // give up if nothing has been heard at all
 const WRAP_UP = 1500;    // wait this long for the phone's final version after stopping
 
-// One go at listening. onText(text) shows words as they arrive; onDone({ text, error }) comes exactly
-// once. Some iPhones open the microphone and then never answer, so timers always bring it to an end.
+// One go at listening. onText(text) shows words as they arrive; onDone({ text, error, detail }) comes exactly
+// once. detail is the
+// phone's own wording of the error. Some iPhones open the microphone and then never answer, so timers always bring it to an end.
 // Returns { stop, cancel }.
 export function listen({ onText, onDone }) {
   const rec = new (Recogniser())();
@@ -97,13 +113,13 @@ export function listen({ onText, onDone }) {
   rec.continuous = false;
   rec.interimResults = true;
   rec.maxAlternatives = 3;
-  let text = '', error = null, over = false, stopping = false, timer;
+  let text = '', error = null, detail = '', over = false, stopping = false, timer;
   const wait = (ms, fn) => { clearTimeout(timer); timer = setTimeout(fn, ms); };
   const finish = (silent) => {
     if (over) return;
     over = true; clearTimeout(timer);
     try { rec.abort(); } catch { /* already stopped */ }
-    if (!silent) onDone({ text: text.trim(), error: text.trim() ? null : error || 'no-speech' });
+    if (!silent) onDone({ text: text.trim(), error: text.trim() ? null : error || 'no-speech', detail });
   };
   const stop = () => {
     if (over || stopping) return;
@@ -119,7 +135,7 @@ export function listen({ onText, onDone }) {
     onText(text.trim());
     if (final) wait(stopping ? 300 : WRAP_UP, () => finish()); else if (!stopping) wait(QUIET, stop);
   };
-  rec.onerror = (e) => { error = e.error; if (e.error !== 'no-speech') finish(); };
+  rec.onerror = (e) => { error = e.error; detail = e.message || ''; if (e.error !== 'no-speech') finish(); };
   rec.onend = () => finish();
   wait(NOTHING, stop);
   try { rec.start(); } catch (e) { error = e.name; setTimeout(() => finish()); }
