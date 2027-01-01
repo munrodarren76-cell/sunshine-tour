@@ -2697,7 +2697,7 @@ function clubPage(tab = 'honours', item) {
       h('div', { class: 'holegrid' }, GALLERY.map(([t, href]) => h('a', { href, target: '_blank', rel: 'noopener', class: 'card tile' }, h('span', { class: 'big' }, '📸'), h('strong', {}, t))))];
   } else if (tab === 'sheets') {
     body = [h('p', { class: 'muted' }, 'The traditional handicap and earnings spreadsheets, season by season. They open in Google Drive.'),
-      h('table', {}, h('tbody', {}, SPREADSHEETS.map(([y, id]) => h('tr', {}, h('td', {}, String(y)), h('td', {}, ext(drive(id), 'Open')))))) ];
+      h('table', {}, h('tbody', {}, SPREADSHEETS.map(([y, id, hasNotes]) => h('tr', {}, h('td', {}, String(y)), h('td', {}, ext(hasNotes ? sheet(id) : drive(id), 'Open')))))) ];
   } else {
     // The all-time list needs every round, so it drops in once they have loaded.
     const allTime = h('div');
