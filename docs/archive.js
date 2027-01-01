@@ -361,6 +361,8 @@ export const GALLERY = [
  ]
 ];
 
+// [season, file id, has notes]. On a phone, Google Drive's preview can open a comments panel over a file
+// that has cell notes, hiding the sheet, so those files open in Google Sheets instead.
 export const SPREADSHEETS = [
  [
   2026,
@@ -372,7 +374,8 @@ export const SPREADSHEETS = [
  ],
  [
   2024,
-  "1_aChI7s5hNrLadpXqTn-_dOMY60hV8kV"
+  "1_aChI7s5hNrLadpXqTn-_dOMY60hV8kV",
+  true
  ],
  [
   2023,
@@ -392,7 +395,8 @@ export const SPREADSHEETS = [
  ],
  [
   2019,
-  "1dY79ooCNmb4_c3_TK_6HueUU7C8ZF9F7"
+  "1dY79ooCNmb4_c3_TK_6HueUU7C8ZF9F7",
+  true
  ],
  [
   2018,
@@ -400,7 +404,8 @@ export const SPREADSHEETS = [
  ],
  [
   2017,
-  "1Ri1KLvxTNQs2SAn3GrFQ_nMknEiDkgcg"
+  "1Ri1KLvxTNQs2SAn3GrFQ_nMknEiDkgcg",
+  true
  ],
  [
   2016,
