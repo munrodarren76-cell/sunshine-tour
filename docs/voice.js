@@ -94,7 +94,7 @@ export function refusedAdvice(error, nav = navigator) {
   if (nav.standalone) return ['Calling out scores may not work from a home screen icon on an iPhone.', 'Open the trial link in Safari instead.'];
   if (/CriOS|FxiOS|EdgiOS|GSA\//.test(ua)) return ['This browser isn’t letting the app listen.', 'Open the trial link in Safari instead.'];
   if (error === 'service-not-allowed') return ['Your iPhone’s speech service isn’t available, which usually means Dictation is switched off.',
-    'Go to Settings > General > Keyboard and turn on Enable Dictation. Then come back to Safari and try again.'];
+    'Go to Settings > General > Keyboard and turn on Enable Dictation, then come back to Safari and try again. Already on? Restart the phone, and if it still refuses, send Darren a screenshot of this.'];
   return ['Your iPhone is blocking the microphone for this page.',
     'Go to Settings > Apps > Safari > Microphone (on older iPhones, Settings > Safari > Microphone) and choose Allow. Then reload this page and try again.'];
 }

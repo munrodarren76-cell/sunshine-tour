@@ -653,7 +653,7 @@ function voicePanel(holes, grid, onChange) {
       // For screenshots: says exactly what the phone objected to.
       h('div', { class: 'muted', style: 'font-size:.85rem' }, `Phone’s reason: ${error}${detail ? ` (${detail})` : ''}`));
     keyboard.open = true;
-    said.scrollIntoView({ block: 'center' });
+    said.scrollIntoView({ block: 'start' });
   };
   mic.addEventListener('click', () => {
     if (listening) { listening.stop(); mic.textContent = 'Working it out…'; return; }
