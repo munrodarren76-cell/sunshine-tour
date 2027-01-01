@@ -54,6 +54,9 @@ label { display:block; margin:8px 0 2px; font-size:.9rem; color:var(--muted); }
 .voice-chips .pill { font-size:1rem; }
 .voice summary { cursor:pointer; color:var(--green); padding:6px 0; }
 .voice form input { flex:1; min-width:0; }
+.voice details, .voice-said { scroll-margin:12px; }
+/* With the keyboard up and large text, the pinned header and total would cover the box between them. */
+body:has(.voice details[open]) .top, body:has(.voice details[open]) .total { position:static; }
 .total { position:sticky; bottom:0; background:#fff; border-top:1px solid var(--line); padding:10px 0; margin-top:10px; }
 table { width:100%; border-collapse:collapse; background:#fff; border-radius:12px; overflow:hidden; }
 th, td { padding:7px 8px; border-bottom:1px solid var(--line); text-align:left; }
