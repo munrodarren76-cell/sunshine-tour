@@ -16,6 +16,12 @@ The front page has four buttons: Events & sign-up, Enter score, Results and How 
 
 Don't link straight to a PDF or picture that is part of this site. Opened from a phone's home screen, the app has no browser buttons, so players can't get back. Show it on a page of the app instead, as the guide, the handicap review and the photos do. Links to other sites, such as Google Drive, are fine.
 
+## Calling out scores by voice (trial)
+
+Nothing links to the trial. Send testers `https://munrodarren76-cell.github.io/sunshine-tour/#/voice`. Opening it turns the microphone on for Enter score in that browser only and shows a practice card that is never saved. `#/voice/off` turns it off again. Everyone else's Enter score page is unchanged.
+
+It uses the phone's own speech recognition, so there is nothing to pay for or set up. Some iPhones open the microphone and then hear nothing (a known Safari fault), so the keyboard's microphone is offered as well. How spoken words become scores is in `docs/voice.js`.
+
 ## Ryder Cup score
 
 The overall score at the top of Hall of Fame > Ryder Cup is typed in by hand: change `RYDER_SCORE` in `docs/archive.js` after each Ryder Cup event.
