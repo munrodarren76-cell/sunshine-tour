@@ -7,6 +7,7 @@ import { buildWriteUp, holeScore, mergeWords } from './writeup.js';
 import { HONOURS, REPORTS, RYDER_STATS_SHEET, RYDER_SCORE, RYDER_CUP, SUMMER_TOURS, GALLERY, SPREADSHEETS, MONEY_LIST_URL, sheet, drive } from './archive.js';
 import { CALENDAR } from './calendar.js';
 import { displayName } from './writeup.js';
+import { parseCalls, applyCalls, listen, canListen } from './voice.js';
 
 const db = createClient(SUPABASE_URL, SUPABASE_ANON_KEY);
 const app = document.getElementById('app');
@@ -559,13 +560,8 @@ async function scoreView(ev, root, playerId = null) {
       save.disabled = done < 18;
       save.textContent = done < 18 ? `${18 - done} holes to go` : prev || resent ? 'Update score' : 'Submit score';
     };
-    const rows = holes.map((_, i) => {
-      const btns = [0, 1, 2, 3, 4, 5].map((n) => h('button', { type: 'button', class: holes[i] === n ? 'on' : '', onclick: (e) => {
-        holes[i] = n; [...e.target.parentNode.children].forEach((b) => b.classList.remove('on')); e.target.classList.add('on'); update();
-      } }, n));
-      return h('div', { class: 'hole' }, h('strong', {}, `Hole ${i + 1}`), h('div', { class: 'pts' }, btns), pinHoles.includes(i + 1) ? pinBox(i + 1) : null,
-        spot?.longestDrive.includes(i + 1) ? h('div', { class: 'muted', style: 'grid-column:1 / -1;font-size:.9rem' }, '🎯 Longest drive hole. The organiser records the winner.') : null);
-    });
+    const grid = pointsGrid(holes, update, (hole) => [pinHoles.includes(hole) ? pinBox(hole) : null,
+      spot?.longestDrive.includes(hole) ? h('div', { class: 'muted', style: 'grid-column:1 / -1;font-size:.9rem' }, '🎯 Longest drive hole. The organiser records the winner.') : null]);
     save.addEventListener('click', async () => {
       save.disabled = true;
       try {
@@ -581,12 +577,120 @@ async function scoreView(ev, root, playerId = null) {
       prev ? h('p', { class: 'muted' }, 'You\'ve already sent a score. Change it below if needed.')
         : resent ? h('p', { class: 'flag' }, 'You\'ve already sent a score. Results are hidden until the organiser reveals them, so to change it, tap in your whole card again.')
         : h('p', { class: 'muted' }, 'Tap the Stableford points for each hole.'),
-      h('div', { class: 'holes' }, rows),
+      voiceTrial.on ? voicePanel(holes, grid, update) : null,
+      h('div', { class: 'holes' }, grid.rows),
       h('div', { class: 'total row spread' }, totalEl, save));
     update();
   }
   const who = (playerId && P[playerId]) || (me.id && P[me.id]);
   who ? card(who) : pick();
+}
+
+// The 0 to 5 buttons for all 18 holes. holes is changed in place. extras(hole) adds lines under a hole.
+// paint(filled, blanks) redraws the buttons from holes and marks the holes voice has just dealt with.
+function pointsGrid(holes, onChange, extras = () => null) {
+  const rows = holes.map((_, i) => h('div', { class: 'hole' }, h('strong', {}, `Hole ${i + 1}`),
+    h('div', { class: 'pts' }, [0, 1, 2, 3, 4, 5].map((n) => h('button', { type: 'button', onclick: () => {
+      holes[i] = n; rows[i].classList.remove('heard', 'missed'); paintRow(i); onChange();
+    } }, n))), extras(i + 1)));
+  const paintRow = (i) => [...rows[i].querySelector('.pts').children].forEach((b, n) => b.classList.toggle('on', holes[i] === n));
+  const paint = (filled = [], blanks = []) => rows.forEach((row, i) => {
+    paintRow(i); row.classList.toggle('heard', filled.includes(i + 1)); row.classList.toggle('missed', blanks.includes(i + 1));
+  });
+  paint();
+  return { rows, paint };
+}
+
+// ---------- calling out scores (trial) ----------
+// Only shows on phones that have opened the trial page (#/voice), until they turn it off there.
+const voiceTrial = {
+  get on() { return localStorage.getItem('sst_voice') === '1'; },
+  set on(v) { v ? localStorage.setItem('sst_voice', '1') : localStorage.removeItem('sst_voice'); },
+};
+let listening = null;
+window.addEventListener('hashchange', () => { listening?.cancel(); listening = null; });
+
+function voicePanel(holes, grid, onChange) {
+  listening?.cancel(); listening = null;
+  let last = 0, named = null, before = null;
+  const said = h('div', { class: 'voice-said', role: 'status', 'aria-live': 'polite' });
+  const mic = h('button', { type: 'button', class: 'voice-mic' });
+  const idle = () => { listening = null; mic.textContent = '🎤 Call out scores'; mic.classList.remove('live'); };
+
+  function take(text) {
+    const { calls, unclear } = parseCalls(text);
+    const done = applyCalls(holes, calls, last, named);
+    const changed = done.filled.length > 0;
+    if (changed || done.blanks.length) before = { was: done.filled.map((n) => [n, holes[n - 1]]), last, named };
+    holes.splice(0, 18, ...done.holes); ({ last, named } = done);
+    grid.paint(done.filled, done.blanks); onChange();
+    fill(said,
+      h('div', { class: 'muted' }, `Heard: “${text}”`),
+      done.blanks.length ? h('div', { class: 'flag' }, `Not sure about hole ${done.blanks.join(', ')}. Tap the points in yourself.`) : null,
+      unclear.length ? h('div', { class: 'flag' }, `Didn’t understand: ${unclear.map((t) => `“${t}”`).join(', ')}. Check no hole was missed.`) : null,
+      changed ? h('div', { class: 'voice-chips' }, done.filled.map((n) => h('span', { class: 'pill open' }, `Hole ${n}: `, h('strong', {}, holes[n - 1])))) : null,
+      changed ? h('div', {}, 'Check these against your card before you submit.')
+        : !named ? h('div', { class: 'flag' }, done.extra ? 'All 18 holes are filled in. To change one, say its number first, like “hole 7, two”.' : 'No scores filled in. Call out points from 0 to 5, like “two, three, blob”.') : null,
+      changed && done.extra ? h('div', { class: 'flag' }, 'You called out more scores than there were empty holes, so check for an extra one.') : null,
+      named ? h('div', { class: 'flag' }, `Hole ${named}: now call out its points.`) : null,
+      before && (changed || done.blanks.length) ? h('button', { type: 'button', class: 'ghost small', onclick: () => {
+        before.was.forEach(([n, v]) => { holes[n - 1] = v; }); ({ last, named } = before); before = null;
+        grid.paint(); onChange(); fill(said, h('div', { class: 'muted' }, 'Undone. Those scores have been taken off.'));
+      } }, 'Undo') : null);
+  }
+
+  const typed = h('input', { type: 'text', autocomplete: 'off', placeholder: 'two three blob…', 'aria-label': 'Scores from your keyboard microphone' });
+  const keyboard = h('details', { open: !canListen() }, h('summary', {}, 'Use the keyboard’s microphone instead'),
+    h('p', { class: 'muted' }, 'Tap the box, tap the microphone on your phone’s keyboard, call out your scores, then press Fill in.'),
+    h('form', { class: 'row', onsubmit: (e) => { e.preventDefault(); if (typed.value.trim()) { take(typed.value.trim()); typed.value = ''; typed.blur(); } } },
+      typed, h('button', {}, 'Fill in')));
+  const problem = (error) => {
+    const blocked = error === 'not-allowed' || error === 'service-not-allowed';
+    fill(said, h('div', { class: 'flag' }, blocked ? 'This phone isn’t letting the app use the microphone. You can allow it in your browser’s settings, or use the keyboard’s microphone below.'
+      : error === 'network' ? 'Calling out scores needs a signal. Try again, or tap your points in.'
+      : 'Didn’t hear anything. Try again closer to the phone, or use the keyboard’s microphone below.'));
+    keyboard.open = true;
+  };
+  mic.addEventListener('click', () => {
+    if (listening) { listening.stop(); mic.textContent = 'Working it out…'; return; }
+    mic.textContent = '🔴 Listening… tap when done'; mic.classList.add('live');
+    fill(said, h('div', { class: 'muted' }, named ? `Call out the points for hole ${named}.` : 'Call out your points now.'));
+    listening = listen({
+      onText: (t) => fill(said, h('div', { class: 'muted' }, `“${t}”`)),
+      onDone: ({ text, error }) => { idle(); text ? take(text) : problem(error); },
+    });
+  });
+  idle();
+  return h('div', { class: 'card voice' },
+    h('div', { class: 'row spread' }, h('strong', {}, 'Call out your scores'), h('a', { href: '#/voice', class: 'pill' }, 'Trial · help')),
+    h('p', { class: 'muted' }, 'Say your Stableford points in hole order, like “two, three, blob, one”. To pick a hole, say “hole 7, two”.'),
+    canListen() ? mic : null, said, keyboard);
+}
+
+// The trial page sent to testers. Opening it turns voice on for that phone and gives them a practice card.
+function voicePage(off) {
+  if (off) {
+    voiceTrial.on = false;
+    return show(h('h1', {}, 'Voice trial turned off'), h('p', {}, 'The microphone has gone from Enter score on this phone. Thanks for trying it.'),
+      h('div', { class: 'row' }, h('a', { class: 'btn', href: '#/' }, 'Home'), h('a', { class: 'btn ghost', href: '#/voice' }, 'Turn it back on')));
+  }
+  voiceTrial.on = true;
+  const holes = Array(18).fill(null);
+  const totalEl = h('strong');
+  const update = () => { totalEl.textContent = `${holes.reduce((a, b) => a + (b || 0), 0)} points · ${holes.filter((x) => x != null).length} of 18 holes`; };
+  const grid = pointsGrid(holes, update);
+  show(h('h1', {}, '🎤 Voice scoring trial'),
+    h('p', {}, 'Practise here as often as you like. ', h('strong', {}, 'Nothing on this page is saved or sent in.')),
+    voicePanel(holes, grid, update),
+    h('div', { class: 'holes' }, grid.rows),
+    h('div', { class: 'total row spread' }, totalEl, h('button', { class: 'ghost', onclick: () => voicePage() }, 'Clear the card')),
+    h('div', { class: 'card' }, h('h2', { style: 'margin-top:0' }, 'Using it for a real round'),
+      h('p', {}, 'The same microphone is now on ', h('a', { href: '#/score' }, 'Enter score'), ' in this browser. Check every hole before you press Submit score.'),
+      h('p', {}, 'If you normally open the app from an icon on your home screen, it may not show there. Open the trial link again instead.'),
+      h('p', {}, 'If it gets a score wrong, screenshot the “Heard” line and send it to Darren with the make of your phone.'),
+      h('p', { class: 'muted' }, 'Your phone turns speech into words, and may send the sound to Apple or Google to do it. The app doesn’t keep any recording.'),
+      h('a', { href: '#/voice/off' }, 'Turn the trial off on this phone')));
+  update();
 }
 
 // Saves through the save_score database function, which still works while results are hidden.
@@ -2825,6 +2929,7 @@ async function route() {
     else if (parts[0] === 'admin') await adminPage(parts[1], parts[2], parts[3]);
     else if (parts[0] === 'events') await homePage();
     else if (parts[0] === 'score') await enterScorePage();
+    else if (parts[0] === 'voice') voicePage(parts[1] === 'off');
     else if (parts[0] === 'calendar') await calendarPage(parts[1]);
     else welcomePage();
   } catch (e) {

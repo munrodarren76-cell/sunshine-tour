@@ -43,6 +43,17 @@ label { display:block; margin:8px 0 2px; font-size:.9rem; color:var(--muted); }
 .hole .pts { display:grid; grid-template-columns:repeat(6,1fr); gap:4px; }
 .hole .pts button { padding:8px 0; background:#fff; color:var(--ink); border-color:var(--line); }
 .hole .pts button.on { background:var(--green); color:#fff; border-color:var(--green); }
+.hole.heard, .hole.missed { border-radius:10px; box-shadow:0 0 0 3px var(--sun); background:#fffaf0; }
+.hole.missed { box-shadow:0 0 0 3px var(--red); }
+.voice p { margin:6px 0 10px; }
+.voice-mic { width:100%; padding:16px; font-size:1.15rem; font-weight:700; }
+.voice-mic.live { background:var(--red); border-color:var(--red); }
+.voice-said { display:grid; gap:8px; justify-items:start; margin:10px 0; }
+.voice-said:empty { display:none; }
+.voice-chips { display:flex; flex-wrap:wrap; gap:6px; }
+.voice-chips .pill { font-size:1rem; }
+.voice summary { cursor:pointer; color:var(--green); padding:6px 0; }
+.voice form input { flex:1; min-width:0; }
 .total { position:sticky; bottom:0; background:#fff; border-top:1px solid var(--line); padding:10px 0; margin-top:10px; }
 table { width:100%; border-collapse:collapse; background:#fff; border-radius:12px; overflow:hidden; }
 th, td { padding:7px 8px; border-bottom:1px solid var(--line); text-align:left; }
